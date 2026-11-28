@@ -47,9 +47,23 @@
 
 ---
 
-## Pre-Compiled Native Binaries (Zero Dart SDK Required)
+## Install in One Command (Homebrew — macOS & Linux)
 
-Download ready-to-run `v3.2.4` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
+```bash
+brew install affinity-ops/tap/lankinetix
+```
+
+Verify immediately:
+
+```bash
+lankinetix --help
+lankinetix scan
+lankinetix --bridge
+```
+
+## Pre-Compiled Native Binaries (Windows, Raspberry Pi & Direct Downloads)
+
+Or download ready-to-run `v3.2.4` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
 
 | Platform | Archive |
 | :--- | :--- |
@@ -59,30 +73,26 @@ Download ready-to-run `v3.2.4` executables (bundled with `assets/oui_vendors.bin
 | **Linux (`x64`)** | `lankinetix-cli-v3.2.4-linux-x64.zip` |
 | **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.4-linux-arm64.zip` |
 
-Unzip (keep `assets/` next to the executable) and run:
-
-```bash
-./lankinetix --help
-./lankinetix scan
-./lankinetix --bridge
-```
+Unzip (keep `assets/` next to the executable) and run `./lankinetix --help` (or `.\lankinetix.exe --help` on Windows).
 
 ---
 
 ## Local Read-Only MCP Server (`lankinetix mcp`)
 
-Add LanKinetix to **Claude Desktop**, **Cursor**, **Windsurf**, **Antigravity**, or any MCP-compatible client so your AI assistant can inspect your LAN safely without uploading data to a cloud scanner:
+Add LanKinetix to **Claude Desktop**, **Cursor**, **Windsurf**, **Antigravity**, or any MCP-compatible client so your AI assistant can inspect your LAN safely without uploading data to a cloud scanner. If installed via Homebrew, `lankinetix` is already on your `$PATH`:
 
 ```json
 {
   "mcpServers": {
     "lankinetix": {
-      "command": "/absolute/path/to/lankinetix",
+      "command": "lankinetix",
       "args": ["mcp"]
     }
   }
 }
 ```
+
+*(If using a downloaded `.zip` directly instead of Homebrew, set `"command"` to the full path of your `lankinetix` / `lankinetix.exe` binary.)*
 
 Every tool carries human-readable **`LanKinetix • ...`** titles, official MCP read-only/local annotations (`readOnlyHint: true`, `openWorldHint: false`), and `poweredBy` provenance, while `lankinetix mcp` prints the `LanKinetix × ASAI` ASCII radar banner cleanly to `stderr` (keeping `stdout` 100% pure JSON-RPC 2.0):
 
