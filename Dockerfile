@@ -2,7 +2,7 @@
 # Satisfies Glama automated safety/quality inspection, Smithery stdio builds,
 # and Official MCP Registry OCI distribution (ghcr.io/affinity-ops/lankinetix-cli).
 
-FROM dart:stable AS build
+FROM dart:3.7.2 AS build
 
 WORKDIR /src
 COPY pubspec.yaml pubspec.lock ./
