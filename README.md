@@ -1,4 +1,22 @@
-# LanKinetix CLI, L2 Desktop Bridge & Local MCP Server
+<p align="center">
+  <a href="https://lankinetix.com">
+    <img src="https://lankinetix.com/assets/screenshots/feature_graphic_1024x500.png" alt="LanKinetix — Local-First Network Intelligence, Hardware Safe-Mode & Zero Cloud Tracking" width="100%">
+  </a>
+</p>
+
+<h1 align="center">LanKinetix CLI, L2 Desktop Bridge &amp; Local MCP Server</h1>
+
+<p align="center">
+  <strong>Local-first, zero-cloud LAN &amp; Wi-Fi forensics CLI, Companion L2 Bridge (<code>:8787</code>), and read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.</strong>
+</p>
+
+<p align="center">
+  <a href="https://github.com/affinity-ops/lankinetix-cli/releases"><strong>Download 5-OS Binaries (v3.2.4)</strong></a> &nbsp;•&nbsp;
+  <a href="#local-read-only-mcp-server-lankinetix-mcp"><strong>MCP Setup</strong></a> &nbsp;•&nbsp;
+  <a href="#see-the-full-visual-apps"><strong>App Screenshots</strong></a> &nbsp;•&nbsp;
+  <a href="#upgrade-to-the-full-native-apps"><strong>Upgrade &amp; Pricing</strong></a> &nbsp;•&nbsp;
+  <a href="https://lankinetix.com/sample-audit-report.html"><strong>Live Sample Handover PDF</strong></a>
+</p>
 
 ```text
 ╔══════════════════════════════════════════════════════════════════════════════════════════════════╗
@@ -14,37 +32,34 @@
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
 ```
 
-**Local-first, zero-cloud LAN & Wi-Fi forensics CLI, Companion L2 Bridge (`:8787`), and read-only Model Context Protocol (MCP) server (`lankinetix mcp`) — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
-
-> **Zero cloud accounts. Zero developer telemetry. Zero subscription.**  
+> **Zero cloud accounts. Zero developer telemetry. Zero subscriptions for solo users.**  
 > Engineered by Patrick Matthews • [ASAI (Affinity Smart AI)](https://affinitysmartai.co.uk) • [lankinetix.com](https://lankinetix.com)
 
 ---
 
 ## Why LanKinetix CLI?
 
-- **Permanent Hardware Safe-Mode (`TCP 8080, 8081, 9100–9102` Quarantined):** Never triggers receipt-printer garbage rolls (Epson TM, Star Micronics, Zebra, Brother, HP JetDirect) or freezes single-socket EPOS payment terminals (Ingenico, Verifone, PAX, Worldpay, Clover). Uses `SO_LINGER=0` (`RST`) teardown and guards `Apple, Inc.` macOS CUPS (`TCP/631`) from false-positive printer alerts.
-- **Built-In Read-Only MCP Server (`lankinetix mcp`):** Plug live local LAN discovery, baseline drift detection, 40,399+ IEEE OUI lookups, Safe-Mode inventory, and site survey summaries straight into **Claude Desktop, Cursor, Windsurf, Antigravity, or local LLMs (Ollama / Open WebUI)** over `stdio` JSON-RPC 2.0 — with zero disk writes, zero packet injection, and zero secret file reads.
-- **Dual-Stack IPv4 ARP + IPv6 Neighbor Discovery:** Parses OS kernel ARP + IPv6 neighbor caches (`ndp -an` / `ip -6 neigh` / `netsh`) alongside safe mDNS, UPnP/SSDP, NetBIOS, and Gateway PTR enrichment.
-- **Free Companion L2 Bridge (`:8787` TLS + HMAC-SHA256 + QR Pairing):** Gives the free Android app 100% Layer-2 kernel ARP MAC visibility, L2 extender/mesh parent mapping, 802.11 airspace capture, and local LAN throughput benchmarks without rooting your phone.
+- **Permanent Hardware Safe-Mode (`TCP 8080, 8081, 9100–9102` Quarantined):** Never prints reams of garbage on thermal receipt printers (Epson TM, Star Micronics, Zebra, Brother, HP JetDirect) or freezes single-socket EPOS card machines (Ingenico, Verifone, PAX, Worldpay, Clover). Uses `SO_LINGER=0` (`RST`) teardown and protects `Apple, Inc.` macOS CUPS (`TCP/631`) from false positives.
+- **Built-In Read-Only MCP Server (`lankinetix mcp`):** Connect live local LAN discovery, baseline drift detection, 40,399+ IEEE OUI lookups, Safe-Mode inventory, and site survey summaries straight to **Claude Desktop, Cursor, Windsurf, Antigravity, or local LLMs (Ollama / Open WebUI)** over `stdio` JSON-RPC 2.0 — with zero disk writes, zero packet injection, and zero secret file reads.
+- **Dual-Stack IPv4 ARP + IPv6 Neighbor Discovery:** Parses OS kernel ARP + IPv6 neighbor tables (`ndp -an` / `ip -6 neigh` / `netsh`) alongside safe mDNS, UPnP/SSDP, NetBIOS, and Gateway PTR enrichment.
+- **Free Companion L2 Bridge (`:8787` TLS + HMAC-SHA256 + QR Pairing):** Gives the free Android app 100% Layer-2 kernel ARP MAC visibility, L2 extender/mesh parent mapping, 802.11 airspace capture, and local LAN throughput tests without root.
 - **40,399+ Offline IEEE OUI Vendors:** Compressed `.bin.gz` RAM lookup — works 100% air-gapped.
-- **Home Assistant & Automation Ready:** Clean `--json` output, baseline `diff`, Wake-on-LAN, and HTML5/Print-to-PDF audit reports ([view a live sample venue report](https://lankinetix.com/sample-audit-report.html)).
 
 ---
 
 ## Pre-Compiled Native Binaries (Zero Dart SDK Required)
 
-Download ready-to-run native `v3.2.4` binaries (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
+Download ready-to-run `v3.2.4` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
 
-| Platform | Architecture | Archive |
-| :--- | :--- | :--- |
-| **macOS** | Apple Silicon (`arm64`) | `lankinetix-cli-v3.2.4-macos-arm64.zip` |
-| **macOS** | Intel (`x86_64`) | `lankinetix-cli-v3.2.4-macos-x86_64.zip` |
-| **Windows** | `x64` | `lankinetix-cli-v3.2.4-windows-x64.zip` |
-| **Linux** | `x64` | `lankinetix-cli-v3.2.4-linux-x64.zip` |
-| **Linux / Raspberry Pi** | `arm64` | `lankinetix-cli-v3.2.4-linux-arm64.zip` |
+| Platform | Archive |
+| :--- | :--- |
+| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.4-macos-arm64.zip` |
+| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.4-macos-x86_64.zip` |
+| **Windows (`x64`)** | `lankinetix-cli-v3.2.4-windows-x64.zip` |
+| **Linux (`x64`)** | `lankinetix-cli-v3.2.4-linux-x64.zip` |
+| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.4-linux-arm64.zip` |
 
-Unzip (keep `assets/` next to the binary) and run:
+Unzip (keep `assets/` next to the executable) and run:
 
 ```bash
 ./lankinetix --help
@@ -56,7 +71,7 @@ Unzip (keep `assets/` next to the binary) and run:
 
 ## Local Read-Only MCP Server (`lankinetix mcp`)
 
-Connect LanKinetix directly to **Claude Desktop**, **Cursor**, **Windsurf**, **Antigravity**, or any MCP-compatible AI client so your assistant can inspect your local LAN safely without uploading data to a cloud scanner:
+Add LanKinetix to **Claude Desktop**, **Cursor**, **Windsurf**, **Antigravity**, or any MCP-compatible client so your AI assistant can inspect your LAN safely without uploading data to a cloud scanner:
 
 ```json
 {
@@ -69,27 +84,23 @@ Connect LanKinetix directly to **Claude Desktop**, **Cursor**, **Windsurf**, **A
 }
 ```
 
-### Exposed Read-Only MCP Tools (`JSON-RPC 2.0` over `stdio`)
-
 Every tool carries human-readable **`LanKinetix • ...`** titles, official MCP read-only/local annotations (`readOnlyHint: true`, `openWorldHint: false`), and `poweredBy` provenance, while `lankinetix mcp` prints the `LanKinetix × ASAI` ASCII radar banner cleanly to `stderr` (keeping `stdout` 100% pure JSON-RPC 2.0):
 
-| Tool | Description |
+| MCP Tool | What It Does |
 | :--- | :--- |
-| `scan_subnet` | Live read-only IPv4 ARP + IPv6 neighbor discovery & Safe-Mode host enrichment on the active `/24`. |
-| `diff_baseline` | Compares the live LAN against saved `site_profile.json` (added, removed, and IP-drifted devices) without modifying disk state. |
-| `lookup_oui` | Instant offline IEEE OUI vendor lookup (40,399+ prefixes) + Locally Administered Address (`LAA`) randomization check. |
+| `scan_subnet` | Live read-only IPv4 ARP + IPv6 neighbor discovery & Safe-Mode enrichment on the active `/24`. |
+| `diff_baseline` | Compares the live LAN against saved `site_profile.json` (new, offline, and IP-drifted hosts) without writing to disk. |
+| `lookup_oui` | Instant offline IEEE OUI vendor lookup (40,399+ prefixes) + Locally Administered (`LAA`) randomization check. |
 | `get_site_survey` | Reads saved local subnets and synced Mobile ↔ Desktop `lankinetix.site_project.v1` walk-test waypoints. |
-| `list_safe_mode_hosts` | Lists detected printers & EPOS/payment terminals protected by Hardware Safe-Mode (`8080, 8081, 9100–9102` quarantined). |
+| `list_safe_mode_hosts` | Lists printers & EPOS/payment terminals protected by Hardware Safe-Mode (`8080, 8081, 9100–9102` quarantined). |
 | `export_audit_summary` | Computes KPIs, dual-stack IPv6 counts, and walk-test coverage summaries without writing files. |
 
 ### Built-In MCP Slash-Command Prompts (`prompts/list`)
-
-Supported clients (Claude Desktop, Cursor, etc.) automatically surface three ready-to-run LanKinetix workflows:
 - **`lan_security_audit`** — Full Safe-Mode LAN inventory + unknown-device baseline diff table.
 - **`epos_printer_safety_check`** — Verify thermal printers & EPOS payment terminals protected under Hardware Safe-Mode.
 - **`wifi_walktest_report`** — Room-by-room Wi-Fi walk-test summary flagging weak (`< -70 dBm`) and dead-spot (`< -78 dBm`) zones.
 
-**Security boundaries:** `lankinetix mcp` is strictly read-only — zero file writes, zero Wake-on-LAN or packet injection, refuses symlinks, never reads bridge tokens or private TLS keys, enforces a `256 KiB` per-line cap, and keeps Hardware Safe-Mode permanently active. See [SECURITY.md](SECURITY.md).
+**Security boundaries:** Strictly read-only — zero file writes, zero Wake-on-LAN or packet injection, refuses symlinks, never reads bridge tokens or private keys, `256 KiB` line cap, and Hardware Safe-Mode permanently enforced. See [SECURITY.md](SECURITY.md).
 
 ---
 
@@ -115,6 +126,77 @@ Bridge flags: `--bind <ip>`, `--port <1..65535>`, `--udp-port <0..65535>`, `--ro
 
 ---
 
+## See the Full Visual Apps
+
+This free CLI & Bridge pairs seamlessly with the full **LanKinetix Desktop** and **Android** apps — featuring 60 FPS 3D/2D L2 topology, 2.4/5/6 GHz Wi-Fi 7 channel analysis, 1 Hz room walk-test meters, architectural floorplan iso-contour heatmaps, and printable client A4 handover PDFs:
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://lankinetix.com/features.html">
+        <img src="https://lankinetix.com/assets/screenshots/tablet_01_topology_split_deck_1920x1080.png" alt="LanKinetix 3D & 2D Multi-Tier L2 Network Topology with Hardware Safe-Mode" width="100%">
+      </a>
+      <br><sub><strong>3D &amp; 2D Multi-Tier L2 Topology</strong> — Gateway → Switch → Safe-Mode Receipt Printer &amp; EPOS</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://lankinetix.com/features.html">
+        <img src="https://lankinetix.com/assets/screenshots/rf-spectrum.png" alt="LanKinetix 2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer" width="100%">
+      </a>
+      <br><sub><strong>2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer</strong> — Regulatory domains &amp; optimal channel recommendation</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <a href="https://lankinetix.com/features.html">
+        <img src="https://lankinetix.com/assets/screenshots/tablet_02_walk_test_survey_1920x1080.png" alt="LanKinetix Live 1 Hz Wi-Fi Walk-Test Gauge & Dead-Spot Meter" width="100%">
+      </a>
+      <br><sub><strong>1 Hz Wi-Fi Walk-Test &amp; Dead-Spot Logger</strong> — 24-zone room survey &amp; AP roaming counter</sub>
+    </td>
+    <td width="50%" align="center">
+      <a href="https://lankinetix.com/sample-audit-report.html">
+        <img src="https://lankinetix.com/assets/screenshots/desktop-bridge.png" alt="LanKinetix JSON Pipeline, Home Assistant & Client HTML5/PDF Audit Export" width="100%">
+      </a>
+      <br><sub><strong>JSON Pipeline, Home Assistant &amp; Handover PDFs</strong> — Click to view a live A4 handover report</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## Upgrade to the Full Native Apps
+
+The CLI, Companion L2 Bridge (`:8787`), and MCP server in this repo are **free forever (GPL-3.0)**. When you want the native visual GUI, floorplan heatmaps, or white-label client handover reports, choose the tier that fits your workflow:
+
+| Edition | Price | Get Started |
+| :--- | :--- | :--- |
+| **1. CLI, L2 Bridge & MCP** *(this repo)* | **£0 forever** | [Download 5-OS Binaries](https://github.com/affinity-ops/lankinetix-cli/releases) |
+| **2. Android Standard & Mobile Pro** | **Free app** + optional **one-time Pro unlock** | [Join Android Closed Beta](https://lankinetix.com/beta.html) |
+| **3. LanKinetix Desktop Edition** *(1 Seat)* | **£29 one-time** *(perpetual)* | [**Buy Desktop (£29) →**](https://buy.polar.sh/polar_cl_jJy3CPW80rMxGuF543bfPBn3HZLiSAsZFcznX0PNM4q) |
+| **4. LanKinetix Commercial** *(3 Techs)* | **£149 / year** | [**Buy Commercial (£149/yr) →**](https://buy.polar.sh/polar_cl_z4L6afvfXhnD8bwj3Q293pwVU0eDAySZYjN5W3mUCE0) |
+
+### What Each Paid Edition Unlocks
+
+#### Android Standard (`£0`) & Mobile Pro *(One-Time Google Play Unlock)*
+- **Free Standard:** Unlimited `/24` sweeps, 2D topology, Hardware Safe-Mode, WAN & Local LAN Speedometer, Ping, Traceroute (auto Double-NAT / CGNAT detection), DNS lookup, Wake-on-LAN, and **free QR pairing to this CLI Bridge (`:8787`)**.
+- **Mobile Pro** *(live localized Google Play pricing)*: Adds 3D Multi-Subnet Orbit, Global Regulatory 2.4/5/6 GHz Wi-Fi 7 Channel Equalizer, 1 Hz 24-zone Walk-Test, Architectural Floorplan Heatmaps, DNS Leak/Pi-hole Auditor, Critical Host Watchdog + Webhooks, ARP & Evil Twin radar, Smart Banner Grabber, ONVIF/RTSP cameras, and 2.4 GHz BLE Proximity Homing.
+- **[Join the Android Closed Beta →](https://lankinetix.com/beta.html)**
+
+#### LanKinetix Desktop Edition — **£29 One-Time (1 Seat, Perpetual)**
+- Built for homelabbers, sysadmins, and prosumers leaving cloud subscriptions behind.
+- Full native Desktop GUI with **embedded `:8787` L2 Bridge**, 60 FPS 3D Subnet Orbit, **Architectural Floorplan IDW & `-60 / -70 / -78 dBm` Iso-Contour Heatmaps**, Enterprise Multi-Vendor AP OUI Allowlist, and 100% offline RFC 8032 Ed25519 licensing.
+- **Availability:** `Windows x64` and `Linux x64` (`.deb` & `.tar.gz`) downloads are **live now**; notarized macOS `.dmg` coming soon — **included in your paid licence**.
+- **[Buy Desktop (£29) via Polar →](https://buy.polar.sh/polar_cl_jJy3CPW80rMxGuF543bfPBn3HZLiSAsZFcznX0PNM4q)** &nbsp;•&nbsp; [For Homelabs & Home Assistant](https://lankinetix.com/for-homelab.html)
+
+#### LanKinetix Commercial Multi-Tech — **£149 / year (3 Named Technicians)**
+- Built for UK & international Wi-Fi, CCTV, fibre, and EPOS field installers and MSPs.
+- Everything in Desktop for **3 named technicians** plus **White-Label Client A4 Handover PDFs** (your company name, logo & sign-off), **Before-vs-After Floorplan Iso-Contour sheets**, and 1-tap Mobile ↔ Desktop `.lankinetix.json` / `/api/survey` handoff.
+- **Availability:** `Windows x64` and `Linux x64` ready now; notarized macOS `.dmg` coming soon — **included in your paid licence**.
+- **[Buy Commercial (£149/yr) via Polar →](https://buy.polar.sh/polar_cl_z4L6afvfXhnD8bwj3Q293pwVU0eDAySZYjN5W3mUCE0)** &nbsp;•&nbsp; [**View Live Sample A4 Handover PDF →**](https://lankinetix.com/sample-audit-report.html) &nbsp;•&nbsp; [For Installers & MSPs](https://lankinetix.com/for-installers.html)
+
+> **14-Day Refund Window & 100% Offline Activation:** Checkout is handled by **Polar** (Merchant of Record with automatic VAT invoices). Download your Desktop binaries immediately after checkout; your signed **`LK1-...` Ed25519 licence key** arrives by email within about a minute and verifies **100% offline** with no cloud accounts or remote licence check-ins.
+
+---
+
 ## Build & Test From Source (Dart `^3.7.2`)
 
 ```bash
@@ -127,26 +209,6 @@ mkdir -p build
 dart compile exe bin/lankinetix.dart -o build/lankinetix
 ./build/lankinetix oui 00:03:93:11:22:33 --json
 ```
-
----
-
-## Upgrade Path: From Free CLI to Full Native Apps (Zero Subscriptions for Solo Users)
-
-This CLI, Companion L2 Bridge (`:8787`), and read-only MCP server are **free and open-source forever (GPL-3.0)**. When you want visual 2D/3D network maps, 2.4/5/6 GHz Wi-Fi 7 channel analysis, room-by-room walk-test surveys, architectural floorplan heatmaps, or white-label A4 client handover PDFs, upgrade directly to the native apps — with **zero cloud accounts, zero telemetry, and a 14-day refund window**:
-
-| Step | Edition | Price | Best For | What It Unlocks Over the Free CLI | Get Started |
-| :--- | :--- | :--- | :--- | :--- | :--- |
-| **1. Start Free** | **CLI, L2 Bridge & MCP** *(this repo)* | **£0 forever** | Terminal pros, Raspberry Pi, Home Assistant & AI agents | Dual-stack ARP + IPv6 discovery, Hardware Safe-Mode, `lankinetix mcp`, `--json` / baseline `diff`, and `:8787` QR Bridge daemon | [Download Free Binaries](https://lankinetix.com/downloads.html#cli-bridge) |
-| **2. Add Mobile** | **Android Standard & Mobile Pro** | **Free app** + optional **one-time Pro unlock** *(live Google Play pricing)* | Pocket diagnostics, Wi-Fi surveys & on-site walk-tests | Pairs free with this CLI Bridge (`:8787`) for 100% kernel ARP MACs; Mobile Pro adds 2.4/5/6 GHz Wi-Fi 7 Equalizer, 1 Hz 24-zone Walk-Test, 3D Orbit, Floorplan Heatmaps, Evil Twin radar, ONVIF/RTSP & BLE homing | [Join Android Closed Beta](https://lankinetix.com/beta.html) |
-| **3. Solo Desktop** | **LanKinetix Desktop Edition** *(1 Seat)* | **£29 one-time** *(perpetual — no subscription)* | Homelabbers, sysadmins & power users leaving Fing | Full native Desktop GUI with embedded `:8787` Bridge, 60 FPS 3D Orbit, Floorplan IDW & `-60/-70/-78 dBm` Iso-Contours, Enterprise AP OUI Allowlist & 100% offline RFC 8032 Ed25519 licence (`Windows x64` & `Linux x64` downloads ready now; notarized macOS `.dmg` coming soon — included in your paid licence) | [**Buy Desktop (£29) →**](https://buy.polar.sh/polar_cl_jJy3CPW80rMxGuF543bfPBn3HZLiSAsZFcznX0PNM4q) · [Details](https://lankinetix.com/for-homelab.html) |
-| **4. Commercial / Client Work** | **LanKinetix Commercial Multi-Tech** *(3 Named Techs)* | **£149 / year** | Wi-Fi, CCTV, fibre & EPOS field installers and MSPs | Everything in Desktop for **3 named technicians** + **White-Label Client A4 Handover PDFs** with your company logo, Before-vs-After Floorplan Iso-Contour sheets, and 1-tap Mobile ↔ Desktop survey handoff (`Windows x64` & `Linux x64` ready now; notarized macOS `.dmg` coming soon — included in your paid licence) | [**Buy Commercial (£149/yr) →**](https://buy.polar.sh/polar_cl_z4L6afvfXhnD8bwj3Q293pwVU0eDAySZYjN5W3mUCE0) · [Live Sample PDF](https://lankinetix.com/sample-audit-report.html) · [For Installers](https://lankinetix.com/for-installers.html) |
-
-### How Offline Purchase & Activation Works
-1. **Checkout via Polar** (our Merchant of Record handling UK/EU VAT invoices automatically) — **14-day no-questions refund window** on Desktop and Commercial licences.
-2. **Instant Download & Signed Offline Key:** Download the native Desktop package immediately from your Polar order page; your signed **`LK1-...` RFC 8032 Ed25519 licence key** arrives by email within a minute.
-3. **100% Offline Verification:** Paste your key into LanKinetix Desktop once — it verifies locally using embedded Ed25519 cryptography with **no cloud accounts and no remote licence check-ins**, so it works reliably on air-gapped client sites.
-
-> **Want to see what clients actually receive?** Open a real exported handover report generated by the LanKinetix engine: **[View Live Sample A4 Handover Report →](https://lankinetix.com/sample-audit-report.html)**
 
 ---
 
