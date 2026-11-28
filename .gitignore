@@ -1,0 +1,22 @@
+# Dart build & tool artifacts
+.dart_tool/
+.pub-cache/
+.pub/
+build/
+
+# OS & editor clutter
+.DS_Store
+*.swp
+*.log
+
+# Local LanKinetix runtime credentials & site caches
+bridge_token
+.lankinetix_bridge_token
+cert.pem
+key.pem
+*.pem
+pairing_uri.txt
+pairing_qr.png
+site_profile.json
+site_survey.json
+quarantine.json

@@ -1,0 +1,18 @@
+name: lankinetix_cli
+description: "LanKinetix Standalone CLI & L2 Desktop Bridge — ASAI (https://lankinetix.com/)"
+version: 3.2.4
+publish_to: 'none'
+
+environment:
+  sdk: ^3.7.2
+
+executables:
+  lankinetix: lankinetix
+  lankinetix-bridge: lankinetix_desktop_bridge
+
+dependencies:
+  crypto: ^3.0.8
+  qr: ^3.0.2
+
+dev_dependencies:
+  test: ^1.25.0

@@ -1,0 +1,921 @@
+/// LanKinetix Local-First Read-Only Model Context Protocol (MCP) Server (`stdio`).
+///
+/// Developed by Patrick Matthews | ASAI (Affinity Smart AI), affinitysmartai.co.uk
+///
+/// Exposes strictly read-only JSON-RPC 2.0 LAN inspection tools backed locally by OS
+/// ARP/IPv6 neighbor caches, offline IEEE OUI lookup, Hardware Safe-Mode classification,
+/// and saved site profiles (`site_profile.json` / `site_survey.json`) with zero cloud
+/// telemetry, zero file writes, and zero packet-injection / WoL actions.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import '../bridge/bridge_credentials.dart';
+import '../bridge/platform_parsers.dart';
+import '../bridge/site_survey_store.dart';
+import '../bridge/system_probes.dart';
+import '../bridge/terminal_output.dart';
+import '../shared/bridge_protocol.dart';
+import '../shared/commercial_audit_report.dart';
+import '../shared/ipv4.dart';
+import 'standalone_cli.dart' show computeLanHostDiff;
+
+class McpInvalidParamsException implements Exception {
+  final String message;
+  const McpInvalidParamsException(this.message);
+}
+
+/// Read-only LAN telemetry backend for [LanKinetixMcpServer].
+abstract class McpLanBackend {
+  Future<Map<String, dynamic>> lookupOui(String mac);
+  Future<Map<String, dynamic>> scanSubnet();
+  Future<Map<String, dynamic>> diffBaseline();
+  Future<Map<String, dynamic>> getSiteSurvey();
+  Future<Map<String, dynamic>> listSafeModeHosts();
+  Future<Map<String, dynamic>> exportAuditSummary({String? venue});
+}
+
+class DefaultCliMcpBackend implements McpLanBackend {
+  final String? configDirOverride;
+  final ArpReader arpReader;
+  final Ipv6NeighborReader ipv6Reader;
+  final GatewayResolver gatewayResolver;
+  final BridgeHostEnricher enricher;
+  final Future<LanInterface?> Function() interfaceDetector;
+  final bool enrichHosts;
+  OuiVendorLookup? _oui;
+
+  DefaultCliMcpBackend({
+    this.configDirOverride,
+    ArpReader? arpReader,
+    Ipv6NeighborReader? ipv6Reader,
+    GatewayResolver? gatewayResolver,
+    BridgeHostEnricher? enricher,
+    Future<LanInterface?> Function()? interfaceDetector,
+    this.enrichHosts = true,
+    OuiVendorLookup? oui,
+  })  : arpReader = arpReader ?? SystemArpReader(),
+        ipv6Reader = ipv6Reader ?? SystemIpv6NeighborReader(),
+        gatewayResolver = gatewayResolver ?? SystemGatewayResolver(),
+        enricher = enricher ?? BridgeHostEnricher(),
+        interfaceDetector = interfaceDetector ?? detectLanInterface,
+        _oui = oui;
+
+  Future<OuiVendorLookup> _ensureOui() async {
+    return _oui ??= await OuiVendorLookup.loadDefault();
+  }
+
+  static String _stripTrailingSeps(String path) {
+    var p = path;
+    while (p.length > 1 && (p.endsWith('/') || p.endsWith('\\'))) {
+      p = p.substring(0, p.length - 1);
+    }
+    return p;
+  }
+
+  Future<void> _refuseSymlink(String path, String label) async {
+    final clean = _stripTrailingSeps(path);
+    if (await FileSystemEntity.isLink(clean) || Link(clean).existsSync()) {
+      throw BridgeSecurityException('Refusing symlink $label: $clean');
+    }
+  }
+
+  static int _compareIpv4(String a, String b) {
+    final oa = Ipv4.parse(a);
+    final ob = Ipv4.parse(b);
+    if (oa == null || ob == null) return a.compareTo(b);
+    for (int i = 0; i < 4; i++) {
+      if (oa[i] != ob[i]) return oa[i].compareTo(ob[i]);
+    }
+    return 0;
+  }
+
+  Future<Map<String, SubnetAuditSnapshot>> _readSavedSubnets() async {
+    const maxProfileBytes = 16 * 1024 * 1024;
+    final dir = resolveConfigDir(override: configDirOverride);
+    await _refuseSymlink(dir.path, 'config directory');
+    final file = File('${_stripTrailingSeps(dir.path)}${Platform.pathSeparator}site_profile.json');
+    await _refuseSymlink(file.path, 'site_profile.json');
+    final map = <String, SubnetAuditSnapshot>{};
+    if (!await file.exists()) return map;
+    try {
+      final len = await file.length();
+      if (len <= 0 || len > maxProfileBytes) return map;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map && decoded['subnets'] is List) {
+        for (final raw in decoded['subnets'] as List) {
+          if (raw is Map) {
+            final snap = SubnetAuditSnapshot.fromJson(Map<String, dynamic>.from(raw));
+            if (snap.subnetCidr.isNotEmpty) {
+              map[snap.subnetCidr] = snap;
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Fail soft on malformed local site_profile.json rather than returning -32603.
+      return <String, SubnetAuditSnapshot>{};
+    }
+    return map;
+  }
+
+  Future<SiteSurveyProjectSnapshot?> _readSavedSurvey() async {
+    final dir = resolveConfigDir(override: configDirOverride);
+    await _refuseSymlink(dir.path, 'config directory');
+    final file = File('${_stripTrailingSeps(dir.path)}${Platform.pathSeparator}${BridgeFiles.siteSurvey}');
+    await _refuseSymlink(file.path, BridgeFiles.siteSurvey);
+    if (!await file.exists()) return null;
+    final store = SiteSurveyStore(file);
+    await store.load();
+    return store.current;
+  }
+
+  Future<({SubnetAuditSnapshot snapshot, int ipv6NeighborCount})> _discoverLiveSubnet() async {
+    final stopwatch = Stopwatch()..start();
+    final oui = await _ensureOui();
+    final lanIf = await interfaceDetector();
+    final gw = await gatewayResolver.resolve();
+    final rawArp = await arpReader.read().timeout(const Duration(seconds: 6), onTimeout: () => const []);
+    final rawIpv6 = await ipv6Reader.read().timeout(const Duration(seconds: 5), onTimeout: () => const []);
+    final localIps = await localIpv4Addresses();
+    final prefix = Ipv4.slash24Prefix(
+      lanIf != null && lanIf.ip.isNotEmpty ? lanIf.ip : gw.ip,
+    );
+
+    final arpByIp = <String, ArpEntry>{};
+    for (final e in rawArp) {
+      if (!isReportableNeighbour(e.ip, e.mac) || localIps.contains(e.ip)) continue;
+      if (prefix.isNotEmpty && Ipv4.slash24Prefix(e.ip) != prefix) continue;
+      arpByIp.putIfAbsent(e.ip, () => e);
+    }
+    final entries = arpByIp.values.toList()..sort((a, b) => _compareIpv4(a.ip, b.ip));
+    final allArpByIp = <String, String>{for (final e in entries) e.ip: e.mac};
+    final ipv6ByMac = groupIpv6ByMac(rawIpv6.where((e) => isReportableIpv6Neighbor(e.ip, e.mac)));
+
+    final enrichments = <String, BridgeHostEnrichment>{};
+    if (enrichHosts && entries.isNotEmpty) {
+      if (gw.ip.isNotEmpty) {
+        try {
+          await enricher.scrapeGatewayAttachedDevices(gw.ip).timeout(const Duration(seconds: 4));
+        } catch (_) {}
+      }
+      await enricher
+          .enrichHostsBounded(
+            entries,
+            allArpByIp,
+            vendorLookup: oui.lookup,
+            onHostEnriched: (e, enriched) => enrichments[e.ip] = enriched,
+          )
+          .timeout(const Duration(seconds: 9), onTimeout: () => const {});
+    }
+
+    final reconciled = BridgeHostEnricher.reconcileLanArchitecture(
+      hosts: entries,
+      enrichments: enrichments,
+      gatewayIp: gw.ip,
+      gatewayClients: enricher.gatewayAttachedClients,
+      vendorLookup: oui.lookup,
+    );
+
+    final hosts = <Map<String, dynamic>>[];
+    String gwMac = '';
+    for (final e in entries) {
+      if (e.ip == gw.ip) gwMac = e.mac;
+      final arch = reconciled[e.ip];
+      final info = arch?.enrichment ?? enrichments[e.ip] ?? const BridgeHostEnrichment();
+      final vendor = arch?.vendor ?? oui.lookup(info.realHardwareMac.isNotEmpty ? info.realHardwareMac : e.mac);
+      final ipv6s = <String>{
+        ...(ipv6ByMac[e.mac] ?? const <String>[]),
+        if (info.realHardwareMac.isNotEmpty) ...(ipv6ByMac[info.realHardwareMac] ?? const <String>[]),
+      }.take(4).toList();
+      final method = info.latencyMs > 0
+          ? 'Active Probe + L2 ARP'
+          : (e.mac.isNotEmpty ? 'Kernel L2 ARP' : 'Passive Observation');
+      hosts.add(<String, dynamic>{
+        'ip': e.ip,
+        'mac': e.mac,
+        if (info.realHardwareMac.isNotEmpty) 'realHardwareMac': info.realHardwareMac,
+        'macSource': e.mac.isNotEmpty ? 'ARP_kernel' : 'Unresolved_Standalone',
+        'discoveryMethod': method,
+        if (e.ip == gw.ip) 'isGateway': true,
+        'vendor': vendor,
+        'hostname': info.hostname,
+        'upnpFriendlyName': info.upnpFriendlyName,
+        'upnpModelName': info.upnpModelName,
+        'linkType': info.linkType,
+        'latencyMs': info.latencyMs,
+        'openPorts': info.openPorts,
+        'upstreamIp': arch?.upstream.upstreamIp ?? '',
+        'upstreamSource': arch?.upstream.source ?? '',
+        'l2ClientCount': arch?.l2ClientCount ?? 0,
+        if (ipv6s.isNotEmpty) 'ipv6Addresses': ipv6s,
+      });
+    }
+
+    stopwatch.stop();
+    final discoveryPlanes = <String>[
+      'Kernel L2 ARP',
+      if (hosts.any((h) => (h['latencyMs'] as num? ?? 0) > 0 || (h['openPorts'] as List? ?? const []).isNotEmpty))
+        'Safe TCP/ICMP Probe',
+      if (hosts.any((h) => (h['upnpFriendlyName'] ?? '').toString().isNotEmpty || (h['hostname'] ?? '').toString().isNotEmpty))
+        'mDNS/UPnP/NetBIOS',
+      if (rawIpv6.isNotEmpty) 'IPv6 NDP',
+    ];
+    final cidr = prefix.isEmpty ? 'local/24' : '$prefix.0/24';
+    final snap = SubnetAuditSnapshot(
+      subnetCidr: cidr,
+      gatewayIp: gw.ip,
+      gatewayMac: gwMac,
+      clientIsolationDetected: hosts.length == 1 && hosts.first['ip'] == gw.ip,
+      scannedAt: DateTime.now().toUtc(),
+      scanDurationMs: stopwatch.elapsedMilliseconds,
+      discoveryMethods: discoveryPlanes,
+      hosts: hosts,
+    );
+    return (snapshot: snap, ipv6NeighborCount: rawIpv6.length);
+  }
+
+  @override
+  Future<Map<String, dynamic>> lookupOui(String mac) async {
+    final norm = Ipv4.normalizeMac(mac);
+    if (norm.isEmpty) {
+      throw const McpInvalidParamsException('`mac` must be a valid 6-byte MAC address.');
+    }
+    final oui = await _ensureOui();
+    final vendor = oui.lookup(norm);
+    return <String, dynamic>{
+      'mac': norm,
+      'prefix': norm.replaceAll(':', '').substring(0, 6),
+      'isLocallyAdministered': Ipv4.isLocallyAdministeredMac(norm),
+      'vendor': vendor.isNotEmpty ? vendor : null,
+      'ouiDatabaseSize': oui.size,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> scanSubnet() async {
+    final live = await _discoverLiveSubnet();
+    return <String, dynamic>{
+      'readOnly': true,
+      'subnetCidr': live.snapshot.subnetCidr,
+      'gatewayIp': live.snapshot.gatewayIp,
+      'gatewayMac': live.snapshot.gatewayMac,
+      'clientIsolationDetected': live.snapshot.clientIsolationDetected,
+      'scannedAt': live.snapshot.scannedAt.toUtc().toIso8601String(),
+      'hostCount': live.snapshot.hosts.length,
+      'ipv6NeighborCount': live.ipv6NeighborCount,
+      'hosts': live.snapshot.hosts,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> diffBaseline() async {
+    final saved = await _readSavedSubnets();
+    final live = await _discoverLiveSubnet();
+    final baseline = saved[live.snapshot.subnetCidr];
+    final prevHosts = baseline?.hosts ?? const <Map<String, dynamic>>[];
+    final diff = computeLanHostDiff(prevHosts, live.snapshot.hosts);
+    return <String, dynamic>{
+      'readOnly': true,
+      'subnetCidr': live.snapshot.subnetCidr,
+      'baselineExisted': baseline != null,
+      'hasChanges': diff.hasChanges,
+      'addedCount': diff.added.length,
+      'removedCount': diff.removed.length,
+      'ipChangedCount': diff.ipChanged.length,
+      'unchangedCount': diff.unchangedCount,
+      'added': diff.added,
+      'removed': diff.removed,
+      'ipChanged': diff.ipChanged.map((c) => c.toJson()).toList(),
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> getSiteSurvey() async {
+    final saved = await _readSavedSubnets();
+    final survey = await _readSavedSurvey();
+    return <String, dynamic>{
+      'readOnly': true,
+      'hasSyncedSurvey': survey != null && !survey.isEmpty,
+      'projectName': survey?.projectName ?? '',
+      'sourcePlatform': survey?.sourcePlatform ?? '',
+      'exportedAt': survey?.exportedAt.toUtc().toIso8601String(),
+      'savedSubnets': [
+        for (final s in saved.values) s.toJson(),
+      ],
+      'walkTestWaypoints': survey?.zoneSurveyWaypoints ?? const <Map<String, dynamic>>[],
+      'customDeviceLabels': survey?.customDeviceLabels ?? const <Map<String, dynamic>>[],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> listSafeModeHosts() async {
+    final saved = await _readSavedSubnets();
+    final subnets = saved.values.toList();
+    if (subnets.isEmpty) {
+      subnets.add((await _discoverLiveSubnet()).snapshot);
+    }
+    final safeHosts = <Map<String, dynamic>>[];
+    for (final s in subnets) {
+      for (final h in s.hosts) {
+        if (CommercialAuditReportBuilder.isSafeModePrinterOrPosHost(h)) {
+          safeHosts.add(<String, dynamic>{
+            'subnetCidr': s.subnetCidr,
+            ...h,
+          });
+        }
+      }
+    }
+    return <String, dynamic>{
+      'readOnly': true,
+      'quarantinedPorts': const [8080, 8081, 9100, 9101, 9102],
+      'safeModeHostCount': safeHosts.length,
+      'hosts': safeHosts,
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> exportAuditSummary({String? venue}) async {
+    final saved = await _readSavedSubnets();
+    final survey = await _readSavedSurvey();
+    final subnets = saved.values.toList()..sort((a, b) => a.subnetCidr.compareTo(b.subnetCidr));
+    if (subnets.isEmpty && survey != null) {
+      for (final raw in survey.scannedSubnets) {
+        subnets.add(SubnetAuditSnapshot.fromJson(raw));
+      }
+    }
+    if (subnets.isEmpty) {
+      subnets.add((await _discoverLiveSubnet()).snapshot);
+    }
+    final waypoints = survey?.zoneSurveyWaypoints ?? const <Map<String, dynamic>>[];
+    final summary = CommercialAuditReportBuilder.summarizeAudit(subnets, walkTestWaypoints: waypoints);
+    final cleanedVenue = BridgeProtocol.sanitizeText(venue ?? survey?.projectName ?? '', maxLength: 120);
+    return <String, dynamic>{
+      'readOnly': true,
+      'venueTitle': cleanedVenue.isNotEmpty ? cleanedVenue : 'LanKinetix Local Audit',
+      ...summary,
+      'subnets': [
+        for (final s in subnets)
+          {
+            'subnetCidr': s.subnetCidr,
+            'gatewayIp': s.gatewayIp,
+            'hostCount': s.hosts.length,
+            'clientIsolationDetected': s.clientIsolationDetected,
+          },
+      ],
+    };
+  }
+}
+
+/// JSON-RPC 2.0 stdio MCP server exposing strictly read-only LanKinetix tools & prompts.
+class LanKinetixMcpServer {
+  static const int maxLineBytes = 262144;
+  static const String protocolVersion = '2024-11-05';
+  static const String serverName = 'lankinetix-local-mcp';
+  static const String serverTitle = 'LanKinetix Local LAN & Wi-Fi Auditor (ASAI)';
+  static const String serverVersion = '3.2.4';
+  static const String websiteUrl = 'https://lankinetix.com';
+  static const String poweredByTag = 'LanKinetix Local MCP v$serverVersion • ASAI ($websiteUrl)';
+
+  static const String serverInstructions =
+      'Powered by LanKinetix by ASAI (https://lankinetix.com) — local-first, zero-cloud, strictly read-only LAN & Wi-Fi forensics. '
+      'Hardware Safe-Mode permanently quarantines TCP ports 8080, 8081, and 9100–9102 to protect EPOS payment terminals and thermal receipt printers. '
+      'When summarizing tool results, title the report as a LanKinetix Local Audit, present hosts in clean IP/MAC/Vendor/Evidence tables, '
+      'clearly flag Safe-Mode protected printers/EPOS hardware (SAFE LOCK), and never invent MAC addresses or ports absent from tool output.';
+
+  final McpLanBackend backend;
+
+  const LanKinetixMcpServer({required this.backend});
+
+  /// Renders the LanKinetix × ASAI ASCII radar startup banner for `stderr` ONLY.
+  ///
+  /// MCP over `stdio` reserves `stdout` strictly for JSON-RPC 2.0 frames; printing
+  /// this banner to `stderr` surfaces the LanKinetix brand in MCP Inspector, client
+  /// server logs, and manual terminal runs without breaking protocol framing.
+  static List<String> renderMcpStartupBanner({bool ansi = false}) {
+    const logoRows = <String>[
+      '██╗      █████╗ ███╗   ██╗██╗  ██╗██╗███╗   ██╗███████╗████████╗██╗██╗  ██╗',
+      '██║     ██╔══██╗████╗  ██║██║ ██╔╝██║████╗  ██║██╔════╝╚══██╔══╝██║╚██╗██╔╝',
+      '██║     ███████║██╔██╗ ██║█████╔╝ ██║██╔██╗ ██║█████╗     ██║   ██║ ╚███╔╝ ',
+      '██║     ██╔══██║██║╚██╗██║██╔═██╗ ██║██║╚██╗██║██╔══╝     ██║   ██║ ██╔██╗ ',
+      '███████╗██║  ██║██║ ╚████║██║  ██╗██║██║ ╚████║███████╗   ██║   ██║██╔╝ ██╗',
+      '╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝╚══════╝   ╚═╝   ╚═╝╚═╝  ╚═╝',
+    ];
+    const radarRows = <String>[
+      '    .·:°*°:·.    ',
+      '  .·  .---.  ·.  ',
+      ' :  /   _   \\  : ',
+      ' : |   (_)━━━| : ',
+      '  ·.  \'---\'  .·  ',
+      '    \'·:._.:·\'    ',
+    ];
+    const innerWidth = 98;
+    final topBorder = '╔${'═' * innerWidth}╗';
+    final midBorder = '╠${'═' * innerWidth}╣';
+    final botBorder = '╚${'═' * innerWidth}╝';
+    const rawSub1 =
+        '  ASAI // LOCAL READ-ONLY MCP SERVER  │  6 TOOLS • 3 PROMPTS • SAFE-MODE (8080/8081/9100-9102)';
+    const rawSub2 =
+        '  lankinetix.com                      │  JSON-RPC 2.0 stdio • v$serverVersion • Zero Cloud / Zero Writes';
+    final subLine1 = rawSub1.length > innerWidth ? rawSub1.substring(0, innerWidth) : rawSub1.padRight(innerWidth);
+    final subLine2 = rawSub2.length > innerWidth ? rawSub2.substring(0, innerWidth) : rawSub2.padRight(innerWidth);
+
+    if (!ansi) {
+      return <String>[
+        topBorder,
+        for (int i = 0; i < logoRows.length; i++) '║  ${logoRows[i]}  ${radarRows[i]}  ║',
+        midBorder,
+        '║$subLine1║',
+        '║$subLine2║',
+        botBorder,
+      ];
+    }
+
+    const reset = '\x1B[0m';
+    const borderCol = '\x1B[38;5;36m';
+    const radarCol = '\x1B[38;5;49m';
+    const titleBold = '\x1B[1;38;5;48m';
+    const metaText = '\x1B[38;5;252m';
+    const rowColors = <String>[
+      '\x1B[1;38;5;50m',
+      '\x1B[1;38;5;49m',
+      '\x1B[1;38;5;48m',
+      '\x1B[1;38;5;42m',
+      '\x1B[1;38;5;41m',
+      '\x1B[38;5;36m',
+    ];
+    return <String>[
+      '$borderCol$topBorder$reset',
+      for (int i = 0; i < logoRows.length; i++)
+        '$borderCol║$reset  ${rowColors[i]}${logoRows[i]}$reset  $radarCol${radarRows[i]}$reset  $borderCol║$reset',
+      '$borderCol$midBorder$reset',
+      '$borderCol║$reset$titleBold$subLine1$reset$borderCol║$reset',
+      '$borderCol║$reset$metaText$subLine2$reset$borderCol║$reset',
+      '$borderCol$botBorder$reset',
+    ];
+  }
+
+  static List<Map<String, dynamic>> get toolDefinitions => const <Map<String, dynamic>>[
+        <String, dynamic>{
+          'name': 'lookup_oui',
+          'title': 'LanKinetix • Offline IEEE OUI Lookup',
+          'description': 'Offline IEEE OUI vendor lookup across 40,399+ MAC prefixes and LAA randomization check.',
+          'annotations': <String, dynamic>{
+            'title': 'LanKinetix • Offline IEEE OUI Lookup',
+            'readOnlyHint': true,
+            'destructiveHint': false,
+            'idempotentHint': true,
+            'openWorldHint': false,
+          },
+          'inputSchema': <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{
+              'mac': <String, dynamic>{
+                'type': 'string',
+                'description': 'MAC address (colon, hyphen, or bare hex format).',
+              },
+            },
+            'required': <String>['mac'],
+          },
+        },
+        <String, dynamic>{
+          'name': 'scan_subnet',
+          'title': 'LanKinetix • Scan Local /24 Subnet',
+          'description': 'Read-only live IPv4 ARP + IPv6 neighbor discovery and safe-port host summary for the active /24 LAN.',
+          'annotations': <String, dynamic>{
+            'title': 'LanKinetix • Scan Local /24 Subnet',
+            'readOnlyHint': true,
+            'destructiveHint': false,
+            'idempotentHint': true,
+            'openWorldHint': false,
+          },
+          'inputSchema': <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{},
+          },
+        },
+        <String, dynamic>{
+          'name': 'diff_baseline',
+          'title': 'LanKinetix • Diff Against Saved Baseline',
+          'description': 'Read-only delta comparing the live LAN against the saved site_profile.json baseline without modifying disk state.',
+          'annotations': <String, dynamic>{
+            'title': 'LanKinetix • Diff Against Saved Baseline',
+            'readOnlyHint': true,
+            'destructiveHint': false,
+            'idempotentHint': true,
+            'openWorldHint': false,
+          },
+          'inputSchema': <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{},
+          },
+        },
+        <String, dynamic>{
+          'name': 'get_site_survey',
+          'title': 'LanKinetix • Read Synced Site Survey',
+          'description': 'Inspect saved local site_profile.json subnets and synced lankinetix.site_project.v1 walk-test waypoints.',
+          'annotations': <String, dynamic>{
+            'title': 'LanKinetix • Read Synced Site Survey',
+            'readOnlyHint': true,
+            'destructiveHint': false,
+            'idempotentHint': true,
+            'openWorldHint': false,
+          },
+          'inputSchema': <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{},
+          },
+        },
+        <String, dynamic>{
+          'name': 'list_safe_mode_hosts',
+          'title': 'LanKinetix • List Safe-Mode Printers & EPOS',
+          'description': 'List printers and payment/EPOS terminals protected by Hardware Safe-Mode (ports 8080, 8081, 9100–9102 quarantined).',
+          'annotations': <String, dynamic>{
+            'title': 'LanKinetix • List Safe-Mode Printers & EPOS',
+            'readOnlyHint': true,
+            'destructiveHint': false,
+            'idempotentHint': true,
+            'openWorldHint': false,
+          },
+          'inputSchema': <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{},
+          },
+        },
+        <String, dynamic>{
+          'name': 'export_audit_summary',
+          'title': 'LanKinetix • Export Local Audit KPIs',
+          'description': 'Compute KPIs, dual-stack IPv6 host count, and walk-test pass counts from local audit snapshots without writing files.',
+          'annotations': <String, dynamic>{
+            'title': 'LanKinetix • Export Local Audit KPIs',
+            'readOnlyHint': true,
+            'destructiveHint': false,
+            'idempotentHint': true,
+            'openWorldHint': false,
+          },
+          'inputSchema': <String, dynamic>{
+            'type': 'object',
+            'properties': <String, dynamic>{
+              'venue': <String, dynamic>{
+                'type': 'string',
+                'description': 'Optional venue label to echo in the summary payload.',
+              },
+            },
+          },
+        },
+      ];
+
+  static List<Map<String, dynamic>> get promptDefinitions => const <Map<String, dynamic>>[
+        <String, dynamic>{
+          'name': 'lan_security_audit',
+          'title': 'LanKinetix • Full Safe-Mode LAN & Drift Audit',
+          'description': 'Scan the local /24 subnet, compare against saved baseline, and highlight unknown hosts and Safe-Mode hardware.',
+          'arguments': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'name': 'venue',
+              'description': 'Optional site or venue name for the audit header.',
+              'required': false,
+            },
+          ],
+        },
+        <String, dynamic>{
+          'name': 'epos_printer_safety_check',
+          'title': 'LanKinetix • EPOS & Thermal Printer Safe-Mode Check',
+          'description': 'Identify all printers and payment terminals protected by Hardware Safe-Mode (TCP 8080, 8081, 9100–9102 quarantined).',
+          'arguments': <Map<String, dynamic>>[],
+        },
+        <String, dynamic>{
+          'name': 'wifi_walktest_report',
+          'title': 'LanKinetix • Wi-Fi Walk-Test & Dead-Spot Summary',
+          'description': 'Inspect the synced Mobile ↔ Desktop site survey and summarize weak zones (<-70 dBm) and dead spots (<-78 dBm).',
+          'arguments': <Map<String, dynamic>>[],
+        },
+      ];
+
+  Map<String, dynamic> _result(Object? id, Map<String, dynamic> result) => <String, dynamic>{
+        'jsonrpc': '2.0',
+        'id': id,
+        'result': result,
+      };
+
+  Map<String, dynamic> _error(Object? id, int code, String message) => <String, dynamic>{
+        'jsonrpc': '2.0',
+        'id': id,
+        'error': <String, dynamic>{'code': code, 'message': message},
+      };
+
+  Future<Map<String, dynamic>?> handleJsonRpcLine(String rawLine) async {
+    final trimmed = rawLine.trim();
+    if (trimmed.isEmpty) return null;
+    if (utf8.encode(rawLine).length > maxLineBytes) {
+      return _error(null, -32600, 'Invalid Request: line exceeds $maxLineBytes bytes');
+    }
+
+    Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (_) {
+      return _error(null, -32700, 'Parse error');
+    }
+    if (decoded is! Map) {
+      return _error(null, -32600, 'Invalid Request');
+    }
+
+    final req = Map<String, dynamic>.from(decoded);
+    final hasId = req.containsKey('id');
+    final id = req['id'];
+    final validId = !hasId || id == null || id is String || (id is num && id.isFinite);
+    if (!validId) {
+      return _error(null, -32600, 'Invalid Request: id must be a string, number, or null');
+    }
+    if (req['jsonrpc'] != '2.0' || req['method'] is! String) {
+      return _error(hasId ? id : null, -32600, 'Invalid Request');
+    }
+
+    final method = req['method'] as String;
+    // JSON-RPC 2.0 §4.1: requests without an `id` member are Notifications and MUST NOT receive a response.
+    if (!hasId || method == 'notifications/initialized') {
+      return null;
+    }
+
+    switch (method) {
+      case 'initialize':
+        return _result(id, <String, dynamic>{
+          'protocolVersion': protocolVersion,
+          'capabilities': const <String, dynamic>{
+            'tools': <String, dynamic>{'listChanged': false},
+            'prompts': <String, dynamic>{'listChanged': false},
+          },
+          'serverInfo': const <String, dynamic>{
+            'name': serverName,
+            'title': serverTitle,
+            'version': serverVersion,
+            'websiteUrl': websiteUrl,
+          },
+          'instructions': serverInstructions,
+        });
+      case 'ping':
+        return _result(id, const <String, dynamic>{});
+      case 'tools/list':
+        return _result(id, <String, dynamic>{'tools': toolDefinitions});
+      case 'prompts/list':
+        return _result(id, <String, dynamic>{'prompts': promptDefinitions});
+      case 'prompts/get':
+        final paramsRaw = req['params'];
+        if (paramsRaw is! Map) {
+          return _error(id, -32602, 'Invalid params: expected object');
+        }
+        final nameRaw = paramsRaw['name'];
+        if (nameRaw is! String || nameRaw.trim().isEmpty) {
+          return _error(id, -32602, 'Invalid params: prompt `name` is required');
+        }
+        final argsRaw = paramsRaw['arguments'];
+        if (argsRaw != null && argsRaw is! Map) {
+          return _error(id, -32602, 'Invalid params: `arguments` must be an object');
+        }
+        final args = argsRaw is Map ? Map<String, dynamic>.from(argsRaw) : const <String, dynamic>{};
+        return _dispatchPrompt(id, nameRaw.trim(), args);
+      case 'tools/call':
+        final paramsRaw = req['params'];
+        if (paramsRaw is! Map) {
+          return _error(id, -32602, 'Invalid params: expected object');
+        }
+        final nameRaw = paramsRaw['name'];
+        if (nameRaw is! String || nameRaw.trim().isEmpty) {
+          return _error(id, -32602, 'Invalid params: tool `name` is required');
+        }
+        final argsRaw = paramsRaw['arguments'];
+        if (argsRaw != null && argsRaw is! Map) {
+          return _error(id, -32602, 'Invalid params: `arguments` must be an object');
+        }
+        final args = argsRaw is Map ? Map<String, dynamic>.from(argsRaw) : const <String, dynamic>{};
+        return _dispatchTool(id, nameRaw.trim(), args);
+      default:
+        return hasId ? _error(id, -32601, 'Method not found: $method') : null;
+    }
+  }
+
+  Map<String, dynamic> _dispatchPrompt(
+    Object? id,
+    String promptName,
+    Map<String, dynamic> args,
+  ) {
+    final venue = BridgeProtocol.sanitizeText(args['venue']?.toString() ?? '', maxLength: 120);
+    final venueSuffix = venue.isNotEmpty ? ' for "$venue"' : '';
+    switch (promptName) {
+      case 'lan_security_audit':
+        return _result(id, <String, dynamic>{
+          'description': 'LanKinetix Safe-Mode LAN & baseline drift audit workflow.',
+          'messages': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'role': 'user',
+              'content': <String, dynamic>{
+                'type': 'text',
+                'text':
+                    'Run a LanKinetix Local LAN Audit$venueSuffix using scan_subnet, diff_baseline, and list_safe_mode_hosts. '
+                    'Present a structured LanKinetix audit table (IP, MAC, Vendor, Evidence, IPv6), flag any newly joined or IP-drifted devices, '
+                    'and highlight Hardware Safe-Mode protected printers/EPOS terminals (SAFE LOCK).',
+              },
+            },
+          ],
+        });
+      case 'epos_printer_safety_check':
+        return _result(id, <String, dynamic>{
+          'description': 'Verify thermal printers and EPOS card terminals protected by LanKinetix Hardware Safe-Mode.',
+          'messages': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'role': 'user',
+              'content': <String, dynamic>{
+                'type': 'text',
+                'text':
+                    'Call list_safe_mode_hosts and scan_subnet via LanKinetix Local MCP. '
+                    'Confirm which printers and EPOS/payment terminals are protected under Hardware Safe-Mode (TCP 8080, 8081, 9100–9102 quarantined) '
+                    'and flag any sensitive hardware sharing a flat network with untrusted guest endpoints.',
+              },
+            },
+          ],
+        });
+      case 'wifi_walktest_report':
+        return _result(id, <String, dynamic>{
+          'description': 'Summarize synced LanKinetix Mobile ↔ Desktop walk-test zones and Wi-Fi coverage gaps.',
+          'messages': <Map<String, dynamic>>[
+            <String, dynamic>{
+              'role': 'user',
+              'content': <String, dynamic>{
+                'type': 'text',
+                'text':
+                    'Call get_site_survey and export_audit_summary via LanKinetix Local MCP. '
+                    'Summarize room-by-room Wi-Fi RSSI coverage using LanKinetix thresholds (>= -60 dBm Strong, -61..-70 Good, -71..-78 Weak, < -78 dBm Dead Spot) '
+                    'and recommend where to add or relocate access points.',
+              },
+            },
+          ],
+        });
+      default:
+        return _error(id, -32602, 'Unknown MCP prompt: $promptName');
+    }
+  }
+
+  Future<Map<String, dynamic>> _dispatchTool(
+    Object? id,
+    String toolName,
+    Map<String, dynamic> args,
+  ) async {
+    try {
+      final Map<String, dynamic> payload;
+      switch (toolName) {
+        case 'lookup_oui':
+          final mac = args['mac'];
+          if (mac is! String || mac.trim().isEmpty) {
+            return _error(id, -32602, 'Invalid params: `mac` string is required');
+          }
+          payload = await backend.lookupOui(mac);
+          break;
+        case 'scan_subnet':
+          payload = await backend.scanSubnet();
+          break;
+        case 'diff_baseline':
+          payload = await backend.diffBaseline();
+          break;
+        case 'get_site_survey':
+          payload = await backend.getSiteSurvey();
+          break;
+        case 'list_safe_mode_hosts':
+          payload = await backend.listSafeModeHosts();
+          break;
+        case 'export_audit_summary':
+          final venueRaw = args['venue'];
+          if (venueRaw != null && venueRaw is! String) {
+            return _error(id, -32602, 'Invalid params: `venue` must be a string');
+          }
+          payload = await backend.exportAuditSummary(venue: venueRaw as String?);
+          break;
+        default:
+          return _error(id, -32601, 'Unknown MCP tool: $toolName');
+      }
+      final brandedPayload = <String, dynamic>{
+        'poweredBy': poweredByTag,
+        ...payload,
+      };
+      return _result(id, <String, dynamic>{
+        'content': <Map<String, dynamic>>[
+          <String, dynamic>{'type': 'text', 'text': jsonEncode(brandedPayload)},
+        ],
+        'structuredContent': brandedPayload,
+        'isError': false,
+      });
+    } on McpInvalidParamsException catch (e) {
+      return _error(id, -32602, e.message);
+    } on BridgeSecurityException catch (e) {
+      return _error(id, -32001, e.message);
+    } catch (_) {
+      return _error(id, -32603, 'Internal MCP execution error');
+    }
+  }
+
+  Future<void> serveLines(Stream<String> lines, StringSink output) async {
+    await for (final line in lines) {
+      final resp = await handleJsonRpcLine(line);
+      if (resp != null) {
+        output.writeln(jsonEncode(resp));
+      }
+    }
+  }
+
+  /// Byte-level bounded newline framer: caps per-line buffering at [maxLineBytes] so an
+  /// unbounded line without `\n` can never cause OOM, and turns invalid UTF-8 into a
+  /// JSON-RPC `-32700` Parse error rather than terminating the server.
+  Future<void> serveBytes(Stream<List<int>> input, StringSink output) async {
+    final buf = BytesBuilder(copy: false);
+    bool overflowing = false;
+
+    Future<void> flushLine(List<int> rawBytes, bool wasOverflow) async {
+      if (wasOverflow) {
+        output.writeln(jsonEncode(_error(null, -32600, 'Invalid Request: line exceeds $maxLineBytes bytes')));
+        return;
+      }
+      if (rawBytes.isEmpty) return;
+      // Strip optional trailing CR (\r) for CRLF streams.
+      final end = rawBytes.last == 0x0D ? rawBytes.length - 1 : rawBytes.length;
+      if (end <= 0) return;
+      final String line;
+      try {
+        line = utf8.decode(end == rawBytes.length ? rawBytes : rawBytes.sublist(0, end), allowMalformed: false);
+      } on FormatException {
+        output.writeln(jsonEncode(_error(null, -32700, 'Parse error: invalid UTF-8')));
+        return;
+      }
+      final resp = await handleJsonRpcLine(line);
+      if (resp != null) {
+        output.writeln(jsonEncode(resp));
+      }
+    }
+
+    await for (final chunk in input) {
+      int start = 0;
+      for (int i = 0; i < chunk.length; i++) {
+        if (chunk[i] == 0x0A) {
+          if (!overflowing) {
+            final sliceLen = i - start;
+            if (buf.length + sliceLen > maxLineBytes) {
+              overflowing = true;
+              buf.clear();
+            } else if (sliceLen > 0) {
+              buf.add(chunk.sublist(start, i));
+            }
+          }
+          await flushLine(overflowing ? const <int>[] : buf.takeBytes(), overflowing);
+          overflowing = false;
+          start = i + 1;
+        }
+      }
+      if (start < chunk.length && !overflowing) {
+        final remLen = chunk.length - start;
+        if (buf.length + remLen > maxLineBytes) {
+          overflowing = true;
+          buf.clear();
+        } else {
+          buf.add(chunk.sublist(start));
+        }
+      }
+    }
+
+    if (overflowing) {
+      await flushLine(const <int>[], true);
+    } else if (buf.length > 0) {
+      await flushLine(buf.takeBytes(), false);
+    }
+  }
+}
+
+/// Runs the local read-only MCP stdio loop (writes only JSON-RPC responses to stdout
+/// and prints the LanKinetix × ASAI ASCII radar banner strictly to stderr).
+Future<int> runMcpCli({
+  String? configDirOverride,
+  Stream<List<int>>? inputStream,
+  StringSink? outSink,
+  StringSink? errSink,
+  McpLanBackend? backendOverride,
+  bool useAnsi = false,
+  bool showBanner = true,
+}) async {
+  final err = errSink ?? stderr;
+  if (showBanner) {
+    for (final line in LanKinetixMcpServer.renderMcpStartupBanner(ansi: useAnsi)) {
+      err.writeln(line);
+    }
+  }
+  final server = LanKinetixMcpServer(
+    backend: backendOverride ?? DefaultCliMcpBackend(configDirOverride: configDirOverride),
+  );
+  try {
+    await server.serveBytes(inputStream ?? stdin, outSink ?? stdout);
+    return 0;
+  } catch (e) {
+    err.writeln('MCP server error: $e');
+    return 1;
+  }
+}

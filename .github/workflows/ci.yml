@@ -1,0 +1,80 @@
+name: LanKinetix CLI CI & Multi-OS Releases
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze_and_test:
+    name: Analyze & Test (Linux / macOS / Windows)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-14, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - run: dart pub get
+      - run: dart analyze
+      - run: dart test
+
+  build_cli_binaries:
+    name: Build Native CLI (${{ matrix.target }})
+    needs: analyze_and_test
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: macos-arm64
+            os: macos-14
+            exe: lankinetix
+          - target: macos-x86_64
+            os: macos-15-intel
+            exe: lankinetix
+          - target: linux-x64
+            os: ubuntu-latest
+            exe: lankinetix
+          - target: linux-arm64
+            os: ubuntu-24.04-arm
+            exe: lankinetix
+          - target: windows-x64
+            os: windows-latest
+            exe: lankinetix.exe
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+      - name: Compile native CLI executable
+        shell: bash
+        run: |
+          set -euo pipefail
+          dart pub get
+          STAGE="dist/lankinetix-cli-${{ matrix.target }}"
+          mkdir -p "$STAGE/assets"
+          dart compile exe bin/lankinetix.dart -o "$STAGE/${{ matrix.exe }}"
+          cp assets/oui_vendors.bin.gz assets/tcp_services.bin.gz "$STAGE/assets/"
+          cp README.md LICENSE SECURITY.md "$STAGE/"
+          if [[ "${{ matrix.target }}" != windows-* ]]; then
+            chmod +x "$STAGE/${{ matrix.exe }}"
+            "$STAGE/${{ matrix.exe }}" --help > /dev/null
+          else
+            "$STAGE/${{ matrix.exe }}" --help > /dev/null
+          fi
+          (cd dist && zip -r "lankinetix-cli-${{ matrix.target }}.zip" "lankinetix-cli-${{ matrix.target }}")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lankinetix-cli-${{ matrix.target }}
+          path: dist/lankinetix-cli-${{ matrix.target }}.zip
