@@ -1,42 +1,12 @@
-<p align="center">
-  <a href="https://lankinetix.com">
-    <img src="https://lankinetix.com/assets/screenshots/feature_graphic_1024x500.png" alt="LanKinetix — Local-First Network Intelligence, Hardware Safe-Mode & Zero Cloud Tracking" width="100%">
-  </a>
-</p>
+[![LanKinetix — Local-First Network Intelligence, Hardware Safe-Mode & Zero Cloud Tracking](https://lankinetix.com/assets/screenshots/feature_graphic_1024x500.png)](https://lankinetix.com)
 
-<h1 align="center">LanKinetix CLI, L2 Desktop Bridge &amp; Local MCP Server</h1>
+# LanKinetix CLI, L2 Desktop Bridge & Local MCP Server
 
-<p align="center">
-  <a href="https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli">
-    <img src="https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg" alt="LanKinetix MCP Server on Glama">
-  </a>
-</p>
+[![LanKinetix MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 
-<p align="center">
-  <strong>Local-first, zero-cloud LAN &amp; Wi-Fi forensics CLI, Companion L2 Bridge (<code>:8787</code>), and read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.</strong>
-</p>
+**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.5`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
 
-<p align="center">
-  <a href="https://github.com/affinity-ops/lankinetix-cli/releases"><strong>Download 5-OS Binaries (v3.2.5)</strong></a> &nbsp;•&nbsp;
-  <a href="#local-read-only-mcp-server-lankinetix-mcp"><strong>MCP Setup</strong></a> &nbsp;•&nbsp;
-  <a href="#see-the-full-visual-apps"><strong>App Screenshots</strong></a> &nbsp;•&nbsp;
-  <a href="#upgrade-to-the-full-native-apps"><strong>Upgrade &amp; Pricing</strong></a> &nbsp;•&nbsp;
-  <a href="https://lankinetix.com/sample-audit-report.html"><strong>Live Sample Handover PDF</strong></a>
-</p>
-
-```text
-╔══════════════════════════════════════════════════════════════════════════════════════════════════╗
-║  ██╗      █████╗ ███╗   ██╗██╗  ██╗██╗███╗   ██╗███████╗████████╗██╗██╗  ██╗      .·:°*°:·.      ║
-║  ██║     ██╔══██╗████╗  ██║██║ ██╔╝██║████╗  ██║██╔════╝╚══██╔══╝██║╚██╗██╔╝    .·  .---.  ·.    ║
-║  ██║     ███████║██╔██╗ ██║█████╔╝ ██║██╔██╗ ██║█████╗     ██║   ██║ ╚███╔╝    :  /   _   \  :   ║
-║  ██║     ██╔══██║██║╚██╗██║██╔═██╗ ██║██║╚██╗██║██╔══╝     ██║   ██║ ██╔██╗    : |   (_)━━━| :   ║
-║  ███████╗██║  ██║██║ ╚████║██║  ██╗██║██║ ╚████║███████╗   ██║   ██║██╔╝ ██╗    ·.  '---'  .·    ║
-║  ╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝╚══════╝   ╚═╝   ╚═╝╚═╝  ╚═╝      '·:._.:·'      ║
-╠══════════════════════════════════════════════════════════════════════════════════════════════════╣
-║  ASAI // AFFINITY SMART AI  │  L2 ARP • IPv6 NDP • HARDWARE SAFE-MODE • LOCAL READ-ONLY MCP      ║
-║  lankinetix.com             │  Free Open-Source CLI v3.2.5 & Companion L2 Bridge v3.0.0          ║
-╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
-```
+[Download 5-OS Binaries (v3.2.5)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [App Screenshots](#see-the-full-visual-apps) • [Upgrade & Pricing](#upgrade-to-the-full-native-apps) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
 
 > **Zero cloud accounts. Zero developer telemetry. Zero subscriptions for solo users.**  
 > Engineered by Patrick Matthews • [ASAI (Affinity Smart AI)](https://affinitysmartai.co.uk) • [lankinetix.com](https://lankinetix.com)
@@ -152,36 +122,11 @@ Bridge flags: `--bind <ip>`, `--port <1..65535>`, `--udp-port <0..65535>`, `--ro
 
 This free CLI & Bridge pairs seamlessly with the full **LanKinetix Desktop** and **Android** apps — featuring 60 FPS 3D/2D L2 topology, 2.4/5/6 GHz Wi-Fi 7 channel analysis, 1 Hz room walk-test meters, architectural floorplan iso-contour heatmaps, and printable client A4 handover PDFs:
 
-<table>
-  <tr>
-    <td width="50%" align="center">
-      <a href="https://lankinetix.com/features.html">
-        <img src="https://lankinetix.com/assets/screenshots/tablet_01_topology_split_deck_1920x1080.png" alt="LanKinetix 3D & 2D Multi-Tier L2 Network Topology with Hardware Safe-Mode" width="100%">
-      </a>
-      <br><sub><strong>3D &amp; 2D Multi-Tier L2 Topology</strong> — Gateway → Switch → Safe-Mode Receipt Printer &amp; EPOS</sub>
-    </td>
-    <td width="50%" align="center">
-      <a href="https://lankinetix.com/features.html">
-        <img src="https://lankinetix.com/assets/screenshots/rf-spectrum.png" alt="LanKinetix 2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer" width="100%">
-      </a>
-      <br><sub><strong>2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer</strong> — Regulatory domains &amp; optimal channel recommendation</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" align="center">
-      <a href="https://lankinetix.com/features.html">
-        <img src="https://lankinetix.com/assets/screenshots/tablet_02_walk_test_survey_1920x1080.png" alt="LanKinetix Live 1 Hz Wi-Fi Walk-Test Gauge & Dead-Spot Meter" width="100%">
-      </a>
-      <br><sub><strong>1 Hz Wi-Fi Walk-Test &amp; Dead-Spot Logger</strong> — 24-zone room survey &amp; AP roaming counter</sub>
-    </td>
-    <td width="50%" align="center">
-      <a href="https://lankinetix.com/sample-audit-report.html">
-        <img src="https://lankinetix.com/assets/screenshots/desktop-bridge.png" alt="LanKinetix JSON Pipeline, Home Assistant & Client HTML5/PDF Audit Export" width="100%">
-      </a>
-      <br><sub><strong>JSON Pipeline, Home Assistant &amp; Handover PDFs</strong> — Click to view a live A4 handover report</sub>
-    </td>
-  </tr>
-</table>
+| **3D & 2D Multi-Tier L2 Topology** | **2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer** |
+| :---: | :---: |
+| [![LanKinetix 3D & 2D Multi-Tier L2 Network Topology](https://lankinetix.com/assets/screenshots/tablet_01_topology_split_deck_1920x1080.png)](https://lankinetix.com/features.html)<br>*Gateway → Switch → Safe-Mode Receipt Printer & EPOS* | [![LanKinetix 2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer](https://lankinetix.com/assets/screenshots/rf-spectrum.png)](https://lankinetix.com/features.html)<br>*Regulatory domains & optimal channel recommendation* |
+| **1 Hz Wi-Fi Walk-Test & Dead-Spot Logger** | **JSON Pipeline, Home Assistant & Handover PDFs** |
+| [![LanKinetix Live 1 Hz Wi-Fi Walk-Test Gauge](https://lankinetix.com/assets/screenshots/tablet_02_walk_test_survey_1920x1080.png)](https://lankinetix.com/features.html)<br>*24-zone room survey & AP roaming counter* | [![LanKinetix JSON Pipeline & Handover PDF Export](https://lankinetix.com/assets/screenshots/desktop-bridge.png)](https://lankinetix.com/sample-audit-report.html)<br>*Click to view a live A4 handover report* |
 
 ---
 
