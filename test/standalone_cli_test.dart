@@ -585,7 +585,7 @@ void main() {
         await runStandaloneCli(['--version'], out: verOut, err: StringBuffer()),
         0,
       );
-      expect(verOut.toString(), contains('3.2.4'));
+      expect(verOut.toString(), contains('3.2.5'));
 
       final bridgeHelpOut = StringBuffer();
       expect(

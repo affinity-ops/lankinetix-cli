@@ -1,0 +1,13 @@
+build:
+  dockerfile: Dockerfile
+
+startCommand:
+  type: stdio
+  configSchema:
+    type: object
+    properties: {}
+  commandFunction: |-
+    () => ({
+      command: '/app/lankinetix',
+      args: ['mcp', '--no-color']
+    })

@@ -1,4 +1,4 @@
-name: LanKinetix CLI CI & Multi-OS Releases
+name: LanKinetix CLI CI, Docker & Multi-OS Releases
 
 on:
   push:
@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   analyze_and_test:
-    name: Analyze & Test (Linux / macOS / Windows)
+    name: Analyze & Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
@@ -27,6 +27,51 @@ jobs:
       - run: dart pub get
       - run: dart analyze
       - run: dart test
+
+  docker_verify_and_publish:
+    name: Verify & Publish OCI Container (GHCR)
+    needs: analyze_and_test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build Docker image
+        run: docker build -t lankinetix-cli:ci .
+      - name: Smoke-test MCP server inside container
+        run: |
+          set -euo pipefail
+          OUT=$(printf '%s\n%s\n%s\n' \
+            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"prompts/list"}' \
+            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lookup_oui","arguments":{"mac":"00:03:93:11:22:33"}}}' \
+            | docker run --rm -i lankinetix-cli:ci 2> /tmp/mcp_stderr.txt)
+          cat /tmp/mcp_stderr.txt
+          echo "$OUT"
+          grep -q "ASAI // LOCAL READ-ONLY MCP SERVER" /tmp/mcp_stderr.txt
+          echo "$OUT" | grep -q "lankinetix-local-mcp"
+          echo "$OUT" | grep -q "lan_security_audit"
+          echo "$OUT" | grep -q "Apple, Inc."
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push OCI image to GHCR
+        if: github.event_name == 'push'
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/affinity-ops/lankinetix-cli"
+          docker tag lankinetix-cli:ci "${IMAGE}:latest"
+          docker push "${IMAGE}:latest"
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+            docker tag lankinetix-cli:ci "${IMAGE}:${VER}"
+            docker push "${IMAGE}:${VER}"
+          fi
 
   build_cli_binaries:
     name: Build Native CLI (${{ matrix.target }})
@@ -61,20 +106,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          TAG="${GITHUB_REF_NAME:-v3.2.5}"
           dart pub get
-          STAGE="dist/lankinetix-cli-${{ matrix.target }}"
-          mkdir -p "$STAGE/assets"
-          dart compile exe bin/lankinetix.dart -o "$STAGE/${{ matrix.exe }}"
-          cp assets/oui_vendors.bin.gz assets/tcp_services.bin.gz "$STAGE/assets/"
-          cp README.md LICENSE SECURITY.md "$STAGE/"
+          mkdir -p dist/assets
+          dart compile exe bin/lankinetix.dart -o "dist/${{ matrix.exe }}"
+          cp assets/oui_vendors.bin.gz assets/tcp_services.bin.gz dist/assets/
+          cp README.md LICENSE SECURITY.md dist/
           if [[ "${{ matrix.target }}" != windows-* ]]; then
-            chmod +x "$STAGE/${{ matrix.exe }}"
-            "$STAGE/${{ matrix.exe }}" --help > /dev/null
+            chmod +x "dist/${{ matrix.exe }}"
+            "dist/${{ matrix.exe }}" --help > /dev/null
+            (cd dist && zip -r "../lankinetix-cli-${TAG}-${{ matrix.target }}.zip" "${{ matrix.exe }}" assets README.md LICENSE SECURITY.md)
           else
-            "$STAGE/${{ matrix.exe }}" --help > /dev/null
+            "dist/${{ matrix.exe }}" --help > /dev/null
+            powershell -Command "Compress-Archive -Path dist/${{ matrix.exe }},dist/assets,dist/README.md,dist/LICENSE,dist/SECURITY.md -DestinationPath lankinetix-cli-${TAG}-${{ matrix.target }}.zip -Force"
           fi
-          (cd dist && zip -r "lankinetix-cli-${{ matrix.target }}.zip" "lankinetix-cli-${{ matrix.target }}")
       - uses: actions/upload-artifact@v4
         with:
           name: lankinetix-cli-${{ matrix.target }}
-          path: dist/lankinetix-cli-${{ matrix.target }}.zip
+          path: lankinetix-cli-*-${{ matrix.target }}.zip
+
+  publish_release:
+    name: Publish GitHub Release & SHA256SUMS
+    needs: [build_cli_binaries, docker_verify_and_publish]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate SHA256SUMS & Publish Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          sha256sum lankinetix-cli-${TAG}-*.zip > "lankinetix-cli-${TAG}-SHA256SUMS.txt"
+          cat "lankinetix-cli-${TAG}-SHA256SUMS.txt"
+          gh release create "${TAG}" lankinetix-cli-${TAG}-*.zip "lankinetix-cli-${TAG}-SHA256SUMS.txt" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "LanKinetix CLI ${TAG} (5 Native OS Binaries + L2 Bridge + Branded Read-Only MCP)" \
+            --notes "Pre-compiled native binaries for macOS (Apple Silicon & Intel), Windows x64, Linux x64, and Raspberry Pi (Linux ARM64) with verifiable SHA256SUMS.txt, plus OCI Docker image \`ghcr.io/affinity-ops/lankinetix-cli:${TAG#v}\`. Includes permanent Hardware Safe-Mode (TCP 8080, 8081, 9100–9102 quarantined), dual-stack IPv4 ARP + IPv6 neighbor discovery, Companion L2 Bridge (:8787), and local read-only MCP server (\`lankinetix mcp\`) with stderr ASCII radar banner, read-only tool annotations, and 3 built-in slash prompts. Full Desktop (£29) & Commercial 3-Tech (£149/yr) GUI apps at https://lankinetix.com."

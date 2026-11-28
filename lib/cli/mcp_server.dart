@@ -376,7 +376,7 @@ class LanKinetixMcpServer {
   static const String protocolVersion = '2024-11-05';
   static const String serverName = 'lankinetix-local-mcp';
   static const String serverTitle = 'LanKinetix Local LAN & Wi-Fi Auditor (ASAI)';
-  static const String serverVersion = '3.2.4';
+  static const String serverVersion = '3.2.5';
   static const String websiteUrl = 'https://lankinetix.com';
   static const String poweredByTag = 'LanKinetix Local MCP v$serverVersion • ASAI ($websiteUrl)';
 

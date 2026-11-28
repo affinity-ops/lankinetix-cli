@@ -21,7 +21,7 @@ import '../shared/commercial_audit_report.dart';
 import '../shared/ipv4.dart';
 import 'mcp_server.dart';
 
-const String _cliVersion = '3.2.4';
+const String _cliVersion = '3.2.5';
 
 const String _cliUsage = '''
 LanKinetix Standalone CLI v$_cliVersion — ASAI (Affinity Smart AI)

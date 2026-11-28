@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/affinity-ops/lankinetix-cli/releases"><strong>Download 5-OS Binaries (v3.2.4)</strong></a> &nbsp;•&nbsp;
+  <a href="https://github.com/affinity-ops/lankinetix-cli/releases"><strong>Download 5-OS Binaries (v3.2.5)</strong></a> &nbsp;•&nbsp;
   <a href="#local-read-only-mcp-server-lankinetix-mcp"><strong>MCP Setup</strong></a> &nbsp;•&nbsp;
   <a href="#see-the-full-visual-apps"><strong>App Screenshots</strong></a> &nbsp;•&nbsp;
   <a href="#upgrade-to-the-full-native-apps"><strong>Upgrade &amp; Pricing</strong></a> &nbsp;•&nbsp;
@@ -28,7 +28,7 @@
 ║  ╚══════╝╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝╚══════╝   ╚═╝   ╚═╝╚═╝  ╚═╝      '·:._.:·'      ║
 ╠══════════════════════════════════════════════════════════════════════════════════════════════════╣
 ║  ASAI // AFFINITY SMART AI  │  L2 ARP • IPv6 NDP • HARDWARE SAFE-MODE • LOCAL READ-ONLY MCP      ║
-║  lankinetix.com             │  Free Open-Source CLI v3.2.4 & Companion L2 Bridge v3.0.0          ║
+║  lankinetix.com             │  Free Open-Source CLI v3.2.5 & Companion L2 Bridge v3.0.0          ║
 ╚══════════════════════════════════════════════════════════════════════════════════════════════════╝
 ```
 
@@ -63,15 +63,21 @@ lankinetix --bridge
 
 ## Pre-Compiled Native Binaries (Windows, Raspberry Pi & Direct Downloads)
 
-Or download ready-to-run `v3.2.4` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
+Or download ready-to-run `v3.2.5` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
 
 | Platform | Archive |
 | :--- | :--- |
-| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.4-macos-arm64.zip` |
-| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.4-macos-x86_64.zip` |
-| **Windows (`x64`)** | `lankinetix-cli-v3.2.4-windows-x64.zip` |
-| **Linux (`x64`)** | `lankinetix-cli-v3.2.4-linux-x64.zip` |
-| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.4-linux-arm64.zip` |
+| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.5-macos-arm64.zip` |
+| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.5-macos-x86_64.zip` |
+| **Windows (`x64`)** | `lankinetix-cli-v3.2.5-windows-x64.zip` |
+| **Linux (`x64`)** | `lankinetix-cli-v3.2.5-linux-x64.zip` |
+| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.5-linux-arm64.zip` |
+
+Or run the read-only MCP server via Docker (`ghcr.io/affinity-ops/lankinetix-cli:latest`, using `--network host` on Linux for live host ARP visibility):
+
+```bash
+docker run --rm -i --network host ghcr.io/affinity-ops/lankinetix-cli:latest
+```
 
 Unzip (keep `assets/` next to the executable) and run `./lankinetix --help` (or `.\lankinetix.exe --help` on Windows).
 
