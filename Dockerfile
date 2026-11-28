@@ -12,7 +12,7 @@ COPY bin/ ./bin/
 COPY lib/ ./lib/
 COPY assets/ ./assets/
 
-RUN dart compile exe bin/lankinetix.dart -o /out/lankinetix
+RUN mkdir -p /out && dart compile exe bin/lankinetix.dart -o /out/lankinetix
 
 FROM debian:bookworm-slim
 
