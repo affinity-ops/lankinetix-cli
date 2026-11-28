@@ -7,22 +7,22 @@ class Lankinetix < Formula
   on_macos do
     on_arm do
       url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.5/lankinetix-cli-v3.2.5-macos-arm64.zip"
-      sha256 "18f63bd4bf39dd96554e3c8352595252b81ec87cfa3b243071156f73414a5128"
+      sha256 "66e41117aa141d06f60a427850a826d074fb5575fca621dfa960a6368c012bd8"
     end
     on_intel do
       url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.5/lankinetix-cli-v3.2.5-macos-x86_64.zip"
-      sha256 "db8e2094ab2bf1a0ed31807dd8005aeff17530c9ac06d80e6e55913df43023d8"
+      sha256 "c636e1412dc9b17799045de48bbdb40ea02e4374f9f53e8e3e91cc59a039ea7c"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.5/lankinetix-cli-v3.2.5-linux-arm64.zip"
-      sha256 "2ae6dda4dfc87a27f3178e4aad4c356afbe6223a95d473e6896dbceeedd3bceb"
+      sha256 "3ac27f09af7dbc513eea56fd43397c45403c5467d650e435659841d033e22b3d"
     end
     on_intel do
       url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.5/lankinetix-cli-v3.2.5-linux-x64.zip"
-      sha256 "5b1d27017ddb8457f346e30732b181bf329cb9a8d9bfb256e01d1278fe9e90a2"
+      sha256 "e827d93343830931c0f50a84aeba0d65e76ba92cc5e5d8cb733dedaa2243e6b6"
     end
   end
 
