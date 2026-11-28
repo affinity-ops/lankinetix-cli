@@ -7,6 +7,12 @@
 <h1 align="center">LanKinetix CLI, L2 Desktop Bridge &amp; Local MCP Server</h1>
 
 <p align="center">
+  <a href="https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli">
+    <img src="https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg" alt="LanKinetix MCP Server on Glama">
+  </a>
+</p>
+
+<p align="center">
   <strong>Local-first, zero-cloud LAN &amp; Wi-Fi forensics CLI, Companion L2 Bridge (<code>:8787</code>), and read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.</strong>
 </p>
 
