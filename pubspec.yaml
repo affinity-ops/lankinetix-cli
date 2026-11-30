@@ -12,7 +12,7 @@ executables:
 
 dependencies:
   crypto: ^3.0.8
-  qr: ^3.0.2
+  qr: ^4.0.1
 
 dev_dependencies:
   test: ^1.25.0
