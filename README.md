@@ -3,6 +3,11 @@
 # LanKinetix CLI, L2 Desktop Bridge & Local MCP Server
 
 [![LanKinetix MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
+[![Version](https://img.shields.io/badge/CLI-v3.2.6-00E6A8?style=flat-square&logoColor=0A0D10)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.2.6)
+[![MCP TDQS](https://img.shields.io/badge/MCP%20TDQS-4.7%2F5%20(Grade%20A)-00E6A8?style=flat-square)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
+[![Read-Only MCP](https://img.shields.io/badge/MCP%20Tools-7%20Read--Only-00B8D9?style=flat-square)](#local-read-only-mcp-server-lankinetix-mcp)
+[![Hardware Safe-Mode](https://img.shields.io/badge/Safe--Mode-EPOS%20%26%20Printers%20Protected-FFB020?style=flat-square)](#why-lankinetix-cli)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-1E2933?style=flat-square)](LICENSE)
 
 **Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.6`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
 
@@ -60,6 +65,8 @@ Unzip (keep `assets/` next to the executable) and run `./lankinetix --help` (or 
 ---
 
 ## Local Read-Only MCP Server (`lankinetix mcp`)
+
+[![LanKinetix Local LAN & Wi-Fi Auditor MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/card.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 
 Add LanKinetix to **Claude Desktop**, **Cursor**, **Windsurf**, **Antigravity**, or any MCP-compatible client so your AI assistant can inspect your LAN safely without uploading data to a cloud scanner. If installed via Homebrew, `lankinetix` is already on your `$PATH`:
 

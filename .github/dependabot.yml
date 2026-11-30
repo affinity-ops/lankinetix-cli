@@ -1,19 +1,22 @@
+# Keep GitHub Dependabot Security Alerts & Security Updates enabled while disabling
+# noisy weekly version-bump PRs on this downstream mirror (dependencies & Dart 3.7.2
+# are intentionally pinned upstream for Flutter & macOS 13+ binary compatibility).
 version: 2
 updates:
   - package-ecosystem: "pub"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
 
   - package-ecosystem: "docker"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
