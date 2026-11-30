@@ -2,8 +2,8 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.affinity-ops/lankinetix-cli",
   "title": "LanKinetix Local LAN & Wi-Fi Auditor",
-  "description": "Read-only local LAN & Wi-Fi forensics MCP (ARP, IPv6, 40k+ OUIs, Hardware Safe-Mode).",
-  "version": "3.2.5",
+  "description": "Read-only local LAN & Wi-Fi MCP (ARP, IPv6, 802.11 Wi-Fi scan, 40k+ OUIs, Hardware Safe-Mode).",
+  "version": "3.2.6",
   "repository": {
     "url": "https://github.com/affinity-ops/lankinetix-cli",
     "source": "github"
@@ -11,7 +11,7 @@
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/affinity-ops/lankinetix-cli:3.2.5",
+      "identifier": "ghcr.io/affinity-ops/lankinetix-cli:3.2.6",
       "transport": {
         "type": "stdio"
       }

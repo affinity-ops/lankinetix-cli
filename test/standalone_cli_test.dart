@@ -585,7 +585,7 @@ void main() {
         await runStandaloneCli(['--version'], out: verOut, err: StringBuffer()),
         0,
       );
-      expect(verOut.toString(), contains('3.2.5'));
+      expect(verOut.toString(), contains('3.2.6'));
 
       final bridgeHelpOut = StringBuffer();
       expect(
@@ -692,7 +692,7 @@ void main() {
       expect(grouped['00:68:EB:6F:40:3A'], equals(const ['fd00::99']));
     });
 
-    test('LanKinetixMcpServer serves all 6 read-only tools over JSON-RPC 2.0 without secret leaks or disk writes', () async {
+    test('LanKinetixMcpServer serves all 7 read-only tools over JSON-RPC 2.0 without secret leaks or disk writes', () async {
       final tmp = await Directory.systemTemp.createTemp('lankinetix_mcp_test_');
       try {
         await ensurePrivateDir(tmp);
@@ -758,6 +758,34 @@ void main() {
             Ipv6NeighborEntry(ip: '2001:db8:250::229', mac: 'A8:BE:27:CB:5D:DC', interface: 'en0'),
             Ipv6NeighborEntry(ip: 'fe80::1', mac: '8C:9A:8F:12:CF:B7', interface: 'en0'),
           ]),
+          wifiScanner: _TestMcpWifiScanner(
+            WifiScanResult(
+              supported: true,
+              source: 'test_wifi',
+              networks: const [
+                WifiNetwork(
+                  ssid: 'Clinic-LAN',
+                  bssid: '00:03:93:11:22:33',
+                  channel: 36,
+                  frequencyMhz: 5180,
+                  band: '5 GHz',
+                  rssiDbm: -52,
+                  security: 'WPA3',
+                  isConnected: true,
+                ),
+                WifiNetwork(
+                  ssid: 'Clinic-Guest',
+                  bssid: '02:03:93:11:22:33',
+                  channel: 36,
+                  frequencyMhz: 5180,
+                  band: '5 GHz',
+                  rssiDbm: -53,
+                  security: 'OPEN',
+                  isConnected: false,
+                ),
+              ],
+            ),
+          ),
           enrichHosts: false,
         );
 
@@ -780,6 +808,12 @@ void main() {
               'id': 5,
               'method': 'tools/call',
               'params': {'name': 'scan_subnet', 'arguments': {}},
+            }),
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'id': 55,
+              'method': 'tools/call',
+              'params': {'name': 'scan_wifi', 'arguments': {}},
             }),
             jsonEncode({
               'jsonrpc': '2.0',
@@ -825,8 +859,8 @@ void main() {
             .where((l) => l.trim().isNotEmpty)
             .map((l) => jsonDecode(l) as Map<String, dynamic>)
             .toList();
-        // notifications/initialized emits no response -> 12 responses total.
-        expect(responses.length, equals(12));
+        // notifications/initialized emits no response -> 13 responses total.
+        expect(responses.length, equals(13));
 
         Map<String, dynamic> byId(int id) => responses.firstWhere((r) => r['id'] == id);
         Map<String, dynamic> toolPayload(int id) =>
@@ -839,9 +873,10 @@ void main() {
         expect(tools.map((t) => t['name']).toList(), equals([
           'lookup_oui',
           'scan_subnet',
+          'scan_wifi',
           'diff_baseline',
-          'get_site_survey',
           'list_safe_mode_hosts',
+          'get_site_survey',
           'export_audit_summary',
         ]));
 
@@ -855,6 +890,38 @@ void main() {
         final scanHosts = (scanRes['hosts'] as List).cast<Map>();
         final imacRow = scanHosts.firstWhere((h) => h['ip'] == '10.250.250.229');
         expect(imacRow['ipv6Addresses'], equals(const ['2001:db8:250::229']));
+
+        final wifiRes = toolPayload(55);
+        expect(wifiRes['readOnly'], isTrue);
+        expect(wifiRes['supported'], isTrue);
+        expect(wifiRes['networkCount'], equals(2));
+        expect(wifiRes['openNetworkCount'], equals(1));
+        expect(wifiRes['virtualGuestCount'], equals(1));
+        final wifiNets = (wifiRes['networks'] as List).cast<Map>();
+        expect(wifiNets.first['vendor'], contains('Apple'));
+        expect(wifiNets.last['isVirtualGuestLaa'], isTrue);
+
+        // Verify every tool's outputSchema required keys match actual structuredContent 1-for-1.
+        final payloadByTool = <String, Map<String, dynamic>>{
+          'lookup_oui': ouiRes,
+          'scan_subnet': scanRes,
+          'scan_wifi': wifiRes,
+          'diff_baseline': toolPayload(6),
+          'get_site_survey': toolPayload(7),
+          'list_safe_mode_hosts': toolPayload(8),
+          'export_audit_summary': toolPayload(9),
+        };
+        for (final tool in tools) {
+          final name = tool['name'] as String;
+          final inSchema = tool['inputSchema'] as Map;
+          expect(inSchema['additionalProperties'], isFalse, reason: '$name inputSchema');
+          final outSchema = tool['outputSchema'] as Map;
+          final requiredKeys = (outSchema['required'] as List).cast<String>();
+          final actual = payloadByTool[name]!;
+          for (final key in requiredKeys) {
+            expect(actual.containsKey(key), isTrue, reason: '$name missing outputSchema key `$key`');
+          }
+        }
 
         final diffRes = toolPayload(6);
         expect(diffRes['baselineExisted'], isTrue);
@@ -1249,4 +1316,12 @@ class _TestMcpGwResolver implements GatewayResolver {
 
   @override
   Future<GatewayInfo> resolve() async => GatewayInfo(ip: ip, interface: 'en0');
+}
+
+class _TestMcpWifiScanner implements WifiScanner {
+  final WifiScanResult result;
+  _TestMcpWifiScanner(this.result);
+
+  @override
+  Future<WifiScanResult> scan() async => result;
 }

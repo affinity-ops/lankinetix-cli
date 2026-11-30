@@ -1,6 +1,6 @@
 name: lankinetix_cli
 description: "LanKinetix Standalone CLI & L2 Desktop Bridge — ASAI (https://lankinetix.com/)"
-version: 3.2.5
+version: 3.2.6
 publish_to: 'none'
 
 environment:

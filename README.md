@@ -4,9 +4,9 @@
 
 [![LanKinetix MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 
-**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.5`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
+**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.6`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
 
-[Download 5-OS Binaries (v3.2.5)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [App Screenshots](#see-the-full-visual-apps) • [Upgrade & Pricing](#upgrade-to-the-full-native-apps) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
+[Download 5-OS Binaries (v3.2.6)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [App Screenshots](#see-the-full-visual-apps) • [Upgrade & Pricing](#upgrade-to-the-full-native-apps) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
 
 > **Zero cloud accounts. Zero developer telemetry. Zero subscriptions for solo users.**  
 > Engineered by Patrick Matthews • [ASAI (Affinity Smart AI)](https://affinitysmartai.co.uk) • [lankinetix.com](https://lankinetix.com)
@@ -39,15 +39,15 @@ lankinetix --bridge
 
 ## Pre-Compiled Native Binaries (Windows, Raspberry Pi & Direct Downloads)
 
-Or download ready-to-run `v3.2.5` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
+Or download ready-to-run `v3.2.6` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
 
 | Platform | Archive |
 | :--- | :--- |
-| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.5-macos-arm64.zip` |
-| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.5-macos-x86_64.zip` |
-| **Windows (`x64`)** | `lankinetix-cli-v3.2.5-windows-x64.zip` |
-| **Linux (`x64`)** | `lankinetix-cli-v3.2.5-linux-x64.zip` |
-| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.5-linux-arm64.zip` |
+| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.6-macos-arm64.zip` |
+| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.6-macos-x86_64.zip` |
+| **Windows (`x64`)** | `lankinetix-cli-v3.2.6-windows-x64.zip` |
+| **Linux (`x64`)** | `lankinetix-cli-v3.2.6-linux-x64.zip` |
+| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.6-linux-arm64.zip` |
 
 Or run the read-only MCP server via Docker (`ghcr.io/affinity-ops/lankinetix-cli:latest`, using `--network host` on Linux for live host ARP visibility):
 
@@ -76,21 +76,22 @@ Add LanKinetix to **Claude Desktop**, **Cursor**, **Windsurf**, **Antigravity**,
 
 *(If using a downloaded `.zip` directly instead of Homebrew, set `"command"` to the full path of your `lankinetix` / `lankinetix.exe` binary.)*
 
-Every tool carries human-readable **`LanKinetix • ...`** titles, official MCP read-only/local annotations (`readOnlyHint: true`, `openWorldHint: false`), and `poweredBy` provenance, while `lankinetix mcp` prints the `LanKinetix × ASAI` ASCII radar banner cleanly to `stderr` (keeping `stdout` 100% pure JSON-RPC 2.0):
+Every tool carries human-readable **`LanKinetix • ...`** titles, strict JSON `inputSchema` (`additionalProperties: false`) + `outputSchema` definitions, official MCP read-only/local annotations (`readOnlyHint: true`, `openWorldHint: false`), and `poweredBy` provenance, while `lankinetix mcp` prints the `LanKinetix × ASAI` ASCII radar banner cleanly to `stderr` (keeping `stdout` 100% pure JSON-RPC 2.0):
 
 | MCP Tool | What It Does |
 | :--- | :--- |
 | `scan_subnet` | Live read-only IPv4 ARP + IPv6 neighbor discovery & Safe-Mode enrichment on the active `/24`. |
+| `scan_wifi` | Live read-only 802.11 Wi-Fi spectrum scan (SSID, BSSID, OUI vendor, 2.4/5/6 GHz channel, RSSI, security & Virtual Guest LAA check; fails soft when headless). |
 | `diff_baseline` | Compares the live LAN against saved `site_profile.json` (new, offline, and IP-drifted hosts) without writing to disk. |
 | `lookup_oui` | Instant offline IEEE OUI vendor lookup (40,399+ prefixes) + Locally Administered (`LAA`) randomization check. |
-| `get_site_survey` | Reads saved local subnets and synced Mobile ↔ Desktop `lankinetix.site_project.v1` walk-test waypoints. |
 | `list_safe_mode_hosts` | Lists printers & EPOS/payment terminals protected by Hardware Safe-Mode (`8080, 8081, 9100–9102` quarantined). |
-| `export_audit_summary` | Computes KPIs, dual-stack IPv6 counts, and walk-test coverage summaries without writing files. |
+| `get_site_survey` | Reads saved local subnets and synced Mobile ↔ Desktop `lankinetix.site_project.v1` walk-test waypoints & custom labels. |
+| `export_audit_summary` | Computes rolled-up KPIs, dual-stack IPv6 counts, and walk-test coverage summaries in memory without writing files. |
 
 ### Built-In MCP Slash-Command Prompts (`prompts/list`)
 - **`lan_security_audit`** — Full Safe-Mode LAN inventory + unknown-device baseline diff table.
 - **`epos_printer_safety_check`** — Verify thermal printers & EPOS payment terminals protected under Hardware Safe-Mode.
-- **`wifi_walktest_report`** — Room-by-room Wi-Fi walk-test summary flagging weak (`< -70 dBm`) and dead-spot (`< -78 dBm`) zones.
+- **`wifi_walktest_report`** — Live 802.11 channel security/crowding + room-by-room Wi-Fi walk-test summary flagging weak (`< -70 dBm`) and dead-spot (`< -78 dBm`) zones.
 
 **Security boundaries:** Strictly read-only — zero file writes, zero Wake-on-LAN or packet injection, refuses symlinks, never reads bridge tokens or private keys, `256 KiB` line cap, and Hardware Safe-Mode permanently enforced. See [SECURITY.md](SECURITY.md).
 

@@ -380,15 +380,21 @@ fe80::1                                       8c-9a-8f-12-cf-b7  Veraltet (Route
       expect((initResult['capabilities'] as Map)['prompts'], isNotNull);
       expect(initResult['instructions'] as String, contains('Hardware Safe-Mode'));
 
-      // 3. Every tool carries a branded title + read-only/local MCP annotations.
+      // 3. Every tool carries a branded title + read-only/local MCP annotations + strict input/output schemas.
       final tools = ((responses[1]['result'] as Map)['tools'] as List).cast<Map<String, dynamic>>();
-      expect(tools.length, equals(6));
+      expect(tools.length, equals(7));
       for (final tool in tools) {
         expect(tool['title'] as String, startsWith('LanKinetix • '));
+        expect((tool['description'] as String).length, greaterThan(120));
         final ann = tool['annotations'] as Map<String, dynamic>;
         expect(ann['readOnlyHint'], isTrue);
         expect(ann['destructiveHint'], isFalse);
         expect(ann['openWorldHint'], isFalse);
+        final inSchema = tool['inputSchema'] as Map<String, dynamic>;
+        expect(inSchema['additionalProperties'], isFalse);
+        final outSchema = tool['outputSchema'] as Map<String, dynamic>;
+        expect(outSchema['type'], equals('object'));
+        expect((outSchema['required'] as List), isNotEmpty);
       }
 
       // 4. Prompts list & get return 3 branded slash-command workflows and reject unknown names.
@@ -407,6 +413,46 @@ fe80::1                                       8c-9a-8f-12-cf-b7  Veraltet (Route
       final structured = callResult['structuredContent'] as Map<String, dynamic>;
       expect(structured['poweredBy'], equals(LanKinetixMcpServer.poweredByTag));
       expect(structured['mac'], equals('00:03:93:11:22:33'));
+    });
+
+    test('MCP scan_wifi fails soft in headless containers and rejects unexpected arguments (-32602)', () async {
+      final server = LanKinetixMcpServer(
+        backend: DefaultCliMcpBackend(
+          arpReader: _EmptyArpReader(),
+          ipv6Reader: _EmptyIpv6Reader(),
+          gatewayResolver: _NoGateway(),
+          wifiScanner: _NoWifi(),
+          enrichHosts: false,
+        ),
+      );
+      final wifiResp = await server.handleJsonRpcLine(
+        jsonEncode({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'scan_wifi', 'arguments': {}}}),
+      );
+      final wifiData = ((wifiResp!['result'] as Map)['structuredContent']) as Map<String, dynamic>;
+      expect(wifiData['supported'], isFalse);
+      expect(wifiData['reason'], equals('test'));
+      expect(wifiData['networkCount'], equals(0));
+      expect(wifiData['networks'], isEmpty);
+
+      final extraArgResp = await server.handleJsonRpcLine(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 2,
+          'method': 'tools/call',
+          'params': {'name': 'scan_wifi', 'arguments': {'unexpected': true}},
+        }),
+      );
+      expect((extraArgResp!['error'] as Map)['code'], equals(-32602));
+
+      final extraOuiArgResp = await server.handleJsonRpcLine(
+        jsonEncode({
+          'jsonrpc': '2.0',
+          'id': 3,
+          'method': 'tools/call',
+          'params': {'name': 'lookup_oui', 'arguments': {'mac': '00:03:93:11:22:33', 'extra': 1}},
+        }),
+      );
+      expect((extraOuiArgResp!['error'] as Map)['code'], equals(-32602));
     });
 
     test('loadOrCreateToken refuses symlinked token file before reading', () async {

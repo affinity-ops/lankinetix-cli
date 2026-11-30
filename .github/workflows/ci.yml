@@ -42,15 +42,20 @@ jobs:
       - name: Smoke-test MCP server inside container
         run: |
           set -euo pipefail
-          OUT=$(printf '%s\n%s\n%s\n' \
+          OUT=$(printf '%s\n%s\n%s\n%s\n%s\n' \
             '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' \
-            '{"jsonrpc":"2.0","id":2,"method":"prompts/list"}' \
-            '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lookup_oui","arguments":{"mac":"00:03:93:11:22:33"}}}' \
+            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
+            '{"jsonrpc":"2.0","id":3,"method":"prompts/list"}' \
+            '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lookup_oui","arguments":{"mac":"00:03:93:11:22:33"}}}' \
+            '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"scan_wifi","arguments":{}}}' \
             | docker run --rm -i lankinetix-cli:ci 2> /tmp/mcp_stderr.txt)
           cat /tmp/mcp_stderr.txt
           echo "$OUT"
           grep -q "ASAI // LOCAL READ-ONLY MCP SERVER" /tmp/mcp_stderr.txt
+          grep -q "7 TOOLS" /tmp/mcp_stderr.txt
           echo "$OUT" | grep -q "lankinetix-local-mcp"
+          echo "$OUT" | grep -q "scan_wifi"
+          echo "$OUT" | grep -q "outputSchema"
           echo "$OUT" | grep -q "lan_security_audit"
           echo "$OUT" | grep -q "Apple, Inc."
       - name: Log in to GitHub Container Registry
@@ -106,7 +111,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-v3.2.5}"
+          TAG="${GITHUB_REF_NAME:-v3.2.6}"
           dart pub get
           mkdir -p dist/assets
           dart compile exe bin/lankinetix.dart -o "dist/${{ matrix.exe }}"

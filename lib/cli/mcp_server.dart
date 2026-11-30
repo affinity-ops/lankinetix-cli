@@ -28,10 +28,11 @@ class McpInvalidParamsException implements Exception {
   const McpInvalidParamsException(this.message);
 }
 
-/// Read-only LAN telemetry backend for [LanKinetixMcpServer].
+/// Read-only LAN & Wi-Fi telemetry backend for [LanKinetixMcpServer].
 abstract class McpLanBackend {
   Future<Map<String, dynamic>> lookupOui(String mac);
   Future<Map<String, dynamic>> scanSubnet();
+  Future<Map<String, dynamic>> scanWifi();
   Future<Map<String, dynamic>> diffBaseline();
   Future<Map<String, dynamic>> getSiteSurvey();
   Future<Map<String, dynamic>> listSafeModeHosts();
@@ -43,6 +44,7 @@ class DefaultCliMcpBackend implements McpLanBackend {
   final ArpReader arpReader;
   final Ipv6NeighborReader ipv6Reader;
   final GatewayResolver gatewayResolver;
+  final WifiScanner wifiScanner;
   final BridgeHostEnricher enricher;
   final Future<LanInterface?> Function() interfaceDetector;
   final bool enrichHosts;
@@ -53,6 +55,7 @@ class DefaultCliMcpBackend implements McpLanBackend {
     ArpReader? arpReader,
     Ipv6NeighborReader? ipv6Reader,
     GatewayResolver? gatewayResolver,
+    WifiScanner? wifiScanner,
     BridgeHostEnricher? enricher,
     Future<LanInterface?> Function()? interfaceDetector,
     this.enrichHosts = true,
@@ -60,6 +63,7 @@ class DefaultCliMcpBackend implements McpLanBackend {
   })  : arpReader = arpReader ?? SystemArpReader(),
         ipv6Reader = ipv6Reader ?? SystemIpv6NeighborReader(),
         gatewayResolver = gatewayResolver ?? SystemGatewayResolver(),
+        wifiScanner = wifiScanner ?? SystemWifiScanner(),
         enricher = enricher ?? BridgeHostEnricher(),
         interfaceDetector = interfaceDetector ?? detectLanInterface,
         _oui = oui;
@@ -272,6 +276,65 @@ class DefaultCliMcpBackend implements McpLanBackend {
   }
 
   @override
+  Future<Map<String, dynamic>> scanWifi() async {
+    final result = await wifiScanner.scan().timeout(
+          const Duration(seconds: 12),
+          onTimeout: () => WifiScanResult.unsupported('Wi-Fi scan timed out after 12s'),
+        );
+    if (!result.supported) {
+      return <String, dynamic>{
+        'readOnly': true,
+        'supported': false,
+        'source': result.source,
+        'reason': result.reason,
+        'scannedAt': result.scannedAt.toUtc().toIso8601String(),
+        'networkCount': 0,
+        'openNetworkCount': 0,
+        'virtualGuestCount': 0,
+        'networks': const <Map<String, dynamic>>[],
+      };
+    }
+
+    final oui = await _ensureOui();
+    final connectedBssids = result.networks
+        .where((n) => n.isConnected && n.bssid.isNotEmpty)
+        .map((n) => Ipv4.normalizeMac(n.bssid))
+        .where((b) => b.isNotEmpty)
+        .toSet();
+
+    int openNetworkCount = 0;
+    int virtualGuestCount = 0;
+    final networks = <Map<String, dynamic>>[];
+    for (final n in result.networks) {
+      final normBssid = Ipv4.normalizeMac(n.bssid);
+      final vendor = normBssid.isNotEmpty ? oui.lookup(normBssid) : '';
+      final isVirtualGuest = normBssid.isNotEmpty &&
+          (connectedBssids.any((cb) => Ipv4.isVirtualGuestBssidOf(normBssid, cb)) ||
+              Ipv4.isLocallyAdministeredMac(normBssid));
+      if (n.security.trim().toUpperCase() == 'OPEN') openNetworkCount++;
+      if (isVirtualGuest) virtualGuestCount++;
+      networks.add(<String, dynamic>{
+        ...n.toJson(),
+        'bssid': normBssid.isNotEmpty ? normBssid : n.bssid,
+        'vendor': vendor,
+        'isVirtualGuestLaa': isVirtualGuest,
+      });
+    }
+
+    return <String, dynamic>{
+      'readOnly': true,
+      'supported': true,
+      'source': result.source,
+      'reason': null,
+      'scannedAt': result.scannedAt.toUtc().toIso8601String(),
+      'networkCount': networks.length,
+      'openNetworkCount': openNetworkCount,
+      'virtualGuestCount': virtualGuestCount,
+      'networks': networks,
+    };
+  }
+
+  @override
   Future<Map<String, dynamic>> diffBaseline() async {
     final saved = await _readSavedSubnets();
     final live = await _discoverLiveSubnet();
@@ -376,15 +439,17 @@ class LanKinetixMcpServer {
   static const String protocolVersion = '2024-11-05';
   static const String serverName = 'lankinetix-local-mcp';
   static const String serverTitle = 'LanKinetix Local LAN & Wi-Fi Auditor (ASAI)';
-  static const String serverVersion = '3.2.5';
+  static const String serverVersion = '3.2.6';
   static const String websiteUrl = 'https://lankinetix.com';
   static const String poweredByTag = 'LanKinetix Local MCP v$serverVersion • ASAI ($websiteUrl)';
 
   static const String serverInstructions =
       'Powered by LanKinetix by ASAI (https://lankinetix.com) — local-first, zero-cloud, strictly read-only LAN & Wi-Fi forensics. '
+      'All 7 tools are intentionally read-only with zero disk writes and zero packet injection; baselines and walk-test surveys are created out-of-band via the `lankinetix` CLI or LanKinetix app. '
       'Hardware Safe-Mode permanently quarantines TCP ports 8080, 8081, and 9100–9102 to protect EPOS payment terminals and thermal receipt printers. '
+      'Choose the narrowest tool for each task: `scan_subnet` for live LAN hosts, `scan_wifi` for live 802.11 RF channels/BSSIDs, `diff_baseline` for baseline drift, `lookup_oui` for a single MAC vendor, `list_safe_mode_hosts` for printers/EPOS only, `get_site_survey` for raw saved subnets/walk-test waypoints, and `export_audit_summary` for rolled-up KPI counts. '
       'When summarizing tool results, title the report as a LanKinetix Local Audit, present hosts in clean IP/MAC/Vendor/Evidence tables, '
-      'clearly flag Safe-Mode protected printers/EPOS hardware (SAFE LOCK), and never invent MAC addresses or ports absent from tool output.';
+      'clearly flag Safe-Mode protected printers/EPOS hardware (SAFE LOCK), and never invent MAC addresses, SSIDs, or ports absent from tool output.';
 
   final McpLanBackend backend;
 
@@ -417,7 +482,7 @@ class LanKinetixMcpServer {
     final midBorder = '╠${'═' * innerWidth}╣';
     final botBorder = '╚${'═' * innerWidth}╝';
     const rawSub1 =
-        '  ASAI // LOCAL READ-ONLY MCP SERVER  │  6 TOOLS • 3 PROMPTS • SAFE-MODE (8080/8081/9100-9102)';
+        '  ASAI // LOCAL READ-ONLY MCP SERVER  │  7 TOOLS • 3 PROMPTS • SAFE-MODE (8080/8081/9100-9102)';
     const rawSub2 =
         '  lankinetix.com                      │  JSON-RPC 2.0 stdio • v$serverVersion • Zero Cloud / Zero Writes';
     final subLine1 = rawSub1.length > innerWidth ? rawSub1.substring(0, innerWidth) : rawSub1.padRight(innerWidth);
@@ -462,7 +527,10 @@ class LanKinetixMcpServer {
         <String, dynamic>{
           'name': 'lookup_oui',
           'title': 'LanKinetix • Offline IEEE OUI Lookup',
-          'description': 'Offline IEEE OUI vendor lookup across 40,399+ MAC prefixes and LAA randomization check.',
+          'description':
+              'Resolve a single 48-bit MAC address to its IEEE hardware manufacturer across 40,399+ offline OUI prefixes and report whether bit 0x02 indicates a Locally Administered / randomized MAC (LAA). '
+              'Use this when you already have a specific MAC address and want an instant offline lookup with zero network probes; use `scan_subnet` instead to discover hosts on the LAN (which already attaches OUI vendors). '
+              'Returns `vendor: null` for unassigned or randomized prefixes and JSON-RPC error `-32602` for malformed MAC inputs. Strictly read-only with zero disk writes.',
           'annotations': <String, dynamic>{
             'title': 'LanKinetix • Offline IEEE OUI Lookup',
             'readOnlyHint': true,
@@ -472,19 +540,46 @@ class LanKinetixMcpServer {
           },
           'inputSchema': <String, dynamic>{
             'type': 'object',
+            'additionalProperties': false,
             'properties': <String, dynamic>{
               'mac': <String, dynamic>{
                 'type': 'string',
-                'description': 'MAC address (colon, hyphen, or bare hex format).',
+                'minLength': 12,
+                'maxLength': 17,
+                'examples': <String>['00:03:93:11:22:33', '00-03-93-11-22-33', '000393112233'],
+                'description':
+                    '48-bit IEEE MAC address to look up (case-insensitive; accepts colon-separated `AA:BB:CC:DD:EE:FF`, hyphen-separated `AA-BB-CC-DD-EE-FF`, or bare 12-hex `AABBCCDDEEFF`).',
               },
             },
             'required': <String>['mac'],
+          },
+          'outputSchema': <String, dynamic>{
+            'type': 'object',
+            'required': <String>['poweredBy', 'mac', 'prefix', 'isLocallyAdministered', 'vendor', 'ouiDatabaseSize'],
+            'properties': <String, dynamic>{
+              'poweredBy': <String, dynamic>{'type': 'string'},
+              'mac': <String, dynamic>{'type': 'string', 'description': 'Normalized uppercase colon-separated MAC.'},
+              'prefix': <String, dynamic>{'type': 'string', 'description': '6-hex uppercase IEEE OUI prefix.'},
+              'isLocallyAdministered': <String, dynamic>{
+                'type': 'boolean',
+                'description': 'True when octet-0 bit 0x02 is set (randomized phone MAC or virtual/extender LAA).',
+              },
+              'vendor': <String, dynamic>{
+                'type': <String>['string', 'null'],
+                'description': 'Matched IEEE OUI manufacturer name, or null if unassigned/randomized.',
+              },
+              'ouiDatabaseSize': <String, dynamic>{'type': 'integer'},
+            },
           },
         },
         <String, dynamic>{
           'name': 'scan_subnet',
           'title': 'LanKinetix • Scan Local /24 Subnet',
-          'description': 'Read-only live IPv4 ARP + IPv6 neighbor discovery and safe-port host summary for the active /24 LAN.',
+          'description':
+              'Run a live read-only Layer-2/Layer-3 inventory of the host machine\'s active local `/24` LAN using OS ARP + IPv6 neighbor tables and safe-port enrichment, returning the complete per-host array (`hosts[]`). '
+              'Use this when you need every currently online LAN host (IP, MAC, vendor, hostname, safe open ports, L2 parent, IPv6). '
+              'Do NOT use for wireless channel/SSID scanning (use `scan_wifi`), baseline change-only deltas (use `diff_baseline`), printer/EPOS-only filtering (use `list_safe_mode_hosts`), or aggregate KPIs (use `export_audit_summary`). '
+              'Hardware Safe-Mode permanently quarantines TCP ports 8080, 8081, and 9100–9102 with `SO_LINGER=0` teardown. Never writes to `site_profile.json` (run `lankinetix scan` CLI to save a baseline). Sets `clientIsolationDetected: true` if AP/VLAN isolation blocks peer ARP.',
           'annotations': <String, dynamic>{
             'title': 'LanKinetix • Scan Local /24 Subnet',
             'readOnlyHint': true,
@@ -494,15 +589,105 @@ class LanKinetixMcpServer {
           },
           'inputSchema': <String, dynamic>{
             'type': 'object',
+            'additionalProperties': false,
             'properties': <String, dynamic>{},
+          },
+          'outputSchema': <String, dynamic>{
+            'type': 'object',
+            'required': <String>[
+              'poweredBy',
+              'readOnly',
+              'subnetCidr',
+              'gatewayIp',
+              'gatewayMac',
+              'clientIsolationDetected',
+              'scannedAt',
+              'hostCount',
+              'ipv6NeighborCount',
+              'hosts',
+            ],
+            'properties': <String, dynamic>{
+              'poweredBy': <String, dynamic>{'type': 'string'},
+              'readOnly': <String, dynamic>{'type': 'boolean'},
+              'subnetCidr': <String, dynamic>{'type': 'string'},
+              'gatewayIp': <String, dynamic>{'type': 'string'},
+              'gatewayMac': <String, dynamic>{'type': 'string'},
+              'clientIsolationDetected': <String, dynamic>{'type': 'boolean'},
+              'scannedAt': <String, dynamic>{'type': 'string', 'format': 'date-time'},
+              'hostCount': <String, dynamic>{'type': 'integer'},
+              'ipv6NeighborCount': <String, dynamic>{'type': 'integer'},
+              'hosts': <String, dynamic>{
+                'type': 'array',
+                'items': <String, dynamic>{'type': 'object'},
+                'description': 'Per-host IPv4/IPv6, MAC provenance, OUI vendor, hostname, safe open ports, and L2 upstream metadata.',
+              },
+            },
+          },
+        },
+        <String, dynamic>{
+          'name': 'scan_wifi',
+          'title': 'LanKinetix • Scan Local 802.11 Wi-Fi Spectrum',
+          'description':
+              'Run a live read-only 802.11 wireless spectrum scan on the local host\'s Wi-Fi adapter (`wdutil`/`system_profiler` on macOS, `nmcli`/`iw` on Linux, `netsh wlan` on Windows), returning nearby access points with SSID, BSSID, OUI vendor, band (`2.4/5/6 GHz`), channel, frequency MHz, RSSI dBm, security mode, connected flag, and Virtual Guest LAA detection. '
+              'Use this for live Wi-Fi channel contention, rogue/open SSID checks, and BSSID security audits. '
+              'Do NOT use for wired/LAN IP device discovery (use `scan_subnet`) or previously recorded multi-room walk-test waypoints (use `get_site_survey`). '
+              'Strictly passive/read-only (never changes Wi-Fi networks or injects frames). On headless containers or desktops without a wireless adapter, returns `supported: false` with an explicit `reason` and empty `networks[]` rather than failing.',
+          'annotations': <String, dynamic>{
+            'title': 'LanKinetix • Scan Local 802.11 Wi-Fi Spectrum',
+            'readOnlyHint': true,
+            'destructiveHint': false,
+            'idempotentHint': true,
+            'openWorldHint': false,
+          },
+          'inputSchema': <String, dynamic>{
+            'type': 'object',
+            'additionalProperties': false,
+            'properties': <String, dynamic>{},
+          },
+          'outputSchema': <String, dynamic>{
+            'type': 'object',
+            'required': <String>[
+              'poweredBy',
+              'readOnly',
+              'supported',
+              'source',
+              'reason',
+              'scannedAt',
+              'networkCount',
+              'openNetworkCount',
+              'virtualGuestCount',
+              'networks',
+            ],
+            'properties': <String, dynamic>{
+              'poweredBy': <String, dynamic>{'type': 'string'},
+              'readOnly': <String, dynamic>{'type': 'boolean'},
+              'supported': <String, dynamic>{'type': 'boolean'},
+              'source': <String, dynamic>{'type': 'string'},
+              'reason': <String, dynamic>{
+                'type': <String>['string', 'null'],
+                'description': 'Populated with an explicit explanation when `supported` is false.',
+              },
+              'scannedAt': <String, dynamic>{'type': 'string', 'format': 'date-time'},
+              'networkCount': <String, dynamic>{'type': 'integer'},
+              'openNetworkCount': <String, dynamic>{'type': 'integer'},
+              'virtualGuestCount': <String, dynamic>{'type': 'integer'},
+              'networks': <String, dynamic>{
+                'type': 'array',
+                'items': <String, dynamic>{'type': 'object'},
+                'description': 'Observed 802.11 BSS access points enriched with OUI vendor and Virtual Guest LAA flags.',
+              },
+            },
           },
         },
         <String, dynamic>{
           'name': 'diff_baseline',
-          'title': 'LanKinetix • Diff Against Saved Baseline',
-          'description': 'Read-only delta comparing the live LAN against the saved site_profile.json baseline without modifying disk state.',
+          'title': 'LanKinetix • Diff Live LAN vs Baseline',
+          'description':
+              'Compare a fresh live `/24` LAN scan against the saved `site_profile.json` baseline and return only the drift delta: newly joined hosts (`added`), offline hosts (`removed`), and MAC-to-IP moves (`ipChanged`), plus `unchangedCount`. '
+              'Use this specifically for rogue-device detection and IP-drift monitoring; use `scan_subnet` instead when you want the full list of all online hosts. '
+              'Strictly read-only — never overwrites or creates `site_profile.json` (run `lankinetix scan` in the CLI to record or refresh a baseline). When no baseline exists yet for the active subnet, returns `baselineExisted: false` with all online hosts in `added`. Hardware Safe-Mode (`8080`, `8081`, `9100–9102` quarantined) is always enforced.',
           'annotations': <String, dynamic>{
-            'title': 'LanKinetix • Diff Against Saved Baseline',
+            'title': 'LanKinetix • Diff Live LAN vs Baseline',
             'readOnlyHint': true,
             'destructiveHint': false,
             'idempotentHint': true,
@@ -510,29 +695,48 @@ class LanKinetixMcpServer {
           },
           'inputSchema': <String, dynamic>{
             'type': 'object',
+            'additionalProperties': false,
             'properties': <String, dynamic>{},
           },
-        },
-        <String, dynamic>{
-          'name': 'get_site_survey',
-          'title': 'LanKinetix • Read Synced Site Survey',
-          'description': 'Inspect saved local site_profile.json subnets and synced lankinetix.site_project.v1 walk-test waypoints.',
-          'annotations': <String, dynamic>{
-            'title': 'LanKinetix • Read Synced Site Survey',
-            'readOnlyHint': true,
-            'destructiveHint': false,
-            'idempotentHint': true,
-            'openWorldHint': false,
-          },
-          'inputSchema': <String, dynamic>{
+          'outputSchema': <String, dynamic>{
             'type': 'object',
-            'properties': <String, dynamic>{},
+            'required': <String>[
+              'poweredBy',
+              'readOnly',
+              'subnetCidr',
+              'baselineExisted',
+              'hasChanges',
+              'addedCount',
+              'removedCount',
+              'ipChangedCount',
+              'unchangedCount',
+              'added',
+              'removed',
+              'ipChanged',
+            ],
+            'properties': <String, dynamic>{
+              'poweredBy': <String, dynamic>{'type': 'string'},
+              'readOnly': <String, dynamic>{'type': 'boolean'},
+              'subnetCidr': <String, dynamic>{'type': 'string'},
+              'baselineExisted': <String, dynamic>{'type': 'boolean'},
+              'hasChanges': <String, dynamic>{'type': 'boolean'},
+              'addedCount': <String, dynamic>{'type': 'integer'},
+              'removedCount': <String, dynamic>{'type': 'integer'},
+              'ipChangedCount': <String, dynamic>{'type': 'integer'},
+              'unchangedCount': <String, dynamic>{'type': 'integer'},
+              'added': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
+              'removed': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
+              'ipChanged': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
+            },
           },
         },
         <String, dynamic>{
           'name': 'list_safe_mode_hosts',
           'title': 'LanKinetix • List Safe-Mode Printers & EPOS',
-          'description': 'List printers and payment/EPOS terminals protected by Hardware Safe-Mode (ports 8080, 8081, 9100–9102 quarantined).',
+          'description':
+              'Return only sensitive printers (18 dedicated printer vendors plus HP Inc. printers on TCP/631) and payment/EPOS terminals (11 POS vendors) protected by LanKinetix Hardware Safe-Mode (TCP ports 8080, 8081, and 9100–9102 permanently quarantined; Apple macOS CUPS TCP/631 Macs excluded from false positives). '
+              'Use this specifically for printer/EPOS safety checks and PCI/till segmentation audits; use `scan_subnet` instead for all LAN devices or `export_audit_summary` for aggregate counts across the whole site. '
+              'Strictly read-only: reads saved `site_profile.json` subnets first (zero network traffic) and falls back to a live read-only `/24` sweep only when no saved snapshots exist. Returns `safeModeHostCount: 0` with an empty `hosts[]` array if none are detected.',
           'annotations': <String, dynamic>{
             'title': 'LanKinetix • List Safe-Mode Printers & EPOS',
             'readOnlyHint': true,
@@ -542,15 +746,36 @@ class LanKinetixMcpServer {
           },
           'inputSchema': <String, dynamic>{
             'type': 'object',
+            'additionalProperties': false,
             'properties': <String, dynamic>{},
+          },
+          'outputSchema': <String, dynamic>{
+            'type': 'object',
+            'required': <String>['poweredBy', 'readOnly', 'quarantinedPorts', 'safeModeHostCount', 'hosts'],
+            'properties': <String, dynamic>{
+              'poweredBy': <String, dynamic>{'type': 'string'},
+              'readOnly': <String, dynamic>{'type': 'boolean'},
+              'quarantinedPorts': <String, dynamic>{
+                'type': 'array',
+                'items': <String, dynamic>{'type': 'integer'},
+              },
+              'safeModeHostCount': <String, dynamic>{'type': 'integer'},
+              'hosts': <String, dynamic>{
+                'type': 'array',
+                'items': <String, dynamic>{'type': 'object'},
+              },
+            },
           },
         },
         <String, dynamic>{
-          'name': 'export_audit_summary',
-          'title': 'LanKinetix • Export Local Audit KPIs',
-          'description': 'Compute KPIs, dual-stack IPv6 host count, and walk-test pass counts from local audit snapshots without writing files.',
+          'name': 'get_site_survey',
+          'title': 'LanKinetix • Read Saved Site Survey & Waypoints',
+          'description':
+              'Read raw persisted local survey data from disk: saved multi-subnet snapshots (`site_profile.json`) plus Mobile ↔ Desktop synced `lankinetix.site_project.v1` room-by-room walk-test RSSI waypoints and custom device labels (`site_survey.json`). '
+              'Use this when you need individual room dBm measurements, custom user labels, or raw saved subnet records; use `export_audit_summary` instead for rolled-up KPI totals without raw arrays, or `scan_wifi` for live RF airspace right now. '
+              'Strictly local disk read only — performs zero network probes, zero disk writes, and refuses symlinks (`-32001`). When no survey has been synced via the Companion Bridge `/api/survey` or `.lankinetix.json`, returns `hasSyncedSurvey: false` with empty waypoint/label arrays.',
           'annotations': <String, dynamic>{
-            'title': 'LanKinetix • Export Local Audit KPIs',
+            'title': 'LanKinetix • Read Saved Site Survey & Waypoints',
             'readOnlyHint': true,
             'destructiveHint': false,
             'idempotentHint': true,
@@ -558,10 +783,101 @@ class LanKinetixMcpServer {
           },
           'inputSchema': <String, dynamic>{
             'type': 'object',
+            'additionalProperties': false,
+            'properties': <String, dynamic>{},
+          },
+          'outputSchema': <String, dynamic>{
+            'type': 'object',
+            'required': <String>[
+              'poweredBy',
+              'readOnly',
+              'hasSyncedSurvey',
+              'projectName',
+              'sourcePlatform',
+              'exportedAt',
+              'savedSubnets',
+              'walkTestWaypoints',
+              'customDeviceLabels',
+            ],
+            'properties': <String, dynamic>{
+              'poweredBy': <String, dynamic>{'type': 'string'},
+              'readOnly': <String, dynamic>{'type': 'boolean'},
+              'hasSyncedSurvey': <String, dynamic>{'type': 'boolean'},
+              'projectName': <String, dynamic>{'type': 'string'},
+              'sourcePlatform': <String, dynamic>{'type': 'string'},
+              'exportedAt': <String, dynamic>{'type': <String>['string', 'null']},
+              'savedSubnets': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
+              'walkTestWaypoints': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
+              'customDeviceLabels': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
+            },
+          },
+        },
+        <String, dynamic>{
+          'name': 'export_audit_summary',
+          'title': 'LanKinetix • Compute Local Audit KPIs',
+          'description':
+              'Compute aggregated site-level audit KPIs and subnet readiness counts (`subnetCount`, `hostCount`, L2-identified vs actively responsive vs passive evidence counts, `extenderCount`, `safeModeHostCount`, `isolatedSubnetCount`, `dualStackIpv6HostCount`, `walkTestZoneCount`, `walkTestPassCount`) in memory. '
+              'Use this when you want an executive scorecard or handover summary without fetching full per-host or per-waypoint arrays; use `get_site_survey` instead for raw room waypoints/labels or `scan_subnet` for the live host table. '
+              'Strictly read-only — returns JSON in memory and never writes HTML, PDF, or JSON files to disk (use `lankinetix export` CLI to generate report files). Aggregates saved `site_profile.json` and `site_survey.json` first, falling back to a live `/24` sweep if no saved snapshots exist.',
+          'annotations': <String, dynamic>{
+            'title': 'LanKinetix • Compute Local Audit KPIs',
+            'readOnlyHint': true,
+            'destructiveHint': false,
+            'idempotentHint': true,
+            'openWorldHint': false,
+          },
+          'inputSchema': <String, dynamic>{
+            'type': 'object',
+            'additionalProperties': false,
             'properties': <String, dynamic>{
               'venue': <String, dynamic>{
                 'type': 'string',
-                'description': 'Optional venue label to echo in the summary payload.',
+                'maxLength': 120,
+                'examples': <String>['Harbour Cafe', 'Meridian Dental Clinic'],
+                'description':
+                    'Optional client or site name (max 120 chars; control characters sanitized) echoed as `venueTitle`. Omit to default to the synced survey project name or "LanKinetix Local Audit".',
+              },
+            },
+          },
+          'outputSchema': <String, dynamic>{
+            'type': 'object',
+            'required': <String>[
+              'poweredBy',
+              'readOnly',
+              'venueTitle',
+              'subnetCount',
+              'hostCount',
+              'verifiedHostCount',
+              'l2IdentifiedCount',
+              'activelyResponsiveCount',
+              'passiveObservationCount',
+              'extenderCount',
+              'safeModeHostCount',
+              'isolatedSubnetCount',
+              'dualStackIpv6HostCount',
+              'walkTestZoneCount',
+              'walkTestPassCount',
+              'subnets',
+            ],
+            'properties': <String, dynamic>{
+              'poweredBy': <String, dynamic>{'type': 'string'},
+              'readOnly': <String, dynamic>{'type': 'boolean'},
+              'venueTitle': <String, dynamic>{'type': 'string'},
+              'subnetCount': <String, dynamic>{'type': 'integer'},
+              'hostCount': <String, dynamic>{'type': 'integer'},
+              'verifiedHostCount': <String, dynamic>{'type': 'integer'},
+              'l2IdentifiedCount': <String, dynamic>{'type': 'integer'},
+              'activelyResponsiveCount': <String, dynamic>{'type': 'integer'},
+              'passiveObservationCount': <String, dynamic>{'type': 'integer'},
+              'extenderCount': <String, dynamic>{'type': 'integer'},
+              'safeModeHostCount': <String, dynamic>{'type': 'integer'},
+              'isolatedSubnetCount': <String, dynamic>{'type': 'integer'},
+              'dualStackIpv6HostCount': <String, dynamic>{'type': 'integer'},
+              'walkTestZoneCount': <String, dynamic>{'type': 'integer'},
+              'walkTestPassCount': <String, dynamic>{'type': 'integer'},
+              'subnets': <String, dynamic>{
+                'type': 'array',
+                'items': <String, dynamic>{'type': 'object'},
               },
             },
           },
@@ -589,8 +905,9 @@ class LanKinetixMcpServer {
         },
         <String, dynamic>{
           'name': 'wifi_walktest_report',
-          'title': 'LanKinetix • Wi-Fi Walk-Test & Dead-Spot Summary',
-          'description': 'Inspect the synced Mobile ↔ Desktop site survey and summarize weak zones (<-70 dBm) and dead spots (<-78 dBm).',
+          'title': 'LanKinetix • Wi-Fi Spectrum & Walk-Test Summary',
+          'description':
+              'Inspect live 802.11 Wi-Fi channels alongside the synced Mobile ↔ Desktop site survey and summarize weak zones (<-70 dBm), dead spots (<-78 dBm), and open SSIDs.',
           'arguments': <Map<String, dynamic>>[],
         },
       ];
@@ -740,15 +1057,15 @@ class LanKinetixMcpServer {
         });
       case 'wifi_walktest_report':
         return _result(id, <String, dynamic>{
-          'description': 'Summarize synced LanKinetix Mobile ↔ Desktop walk-test zones and Wi-Fi coverage gaps.',
+          'description': 'Summarize live 802.11 Wi-Fi channels, synced LanKinetix walk-test zones, and dead-spot gaps.',
           'messages': <Map<String, dynamic>>[
             <String, dynamic>{
               'role': 'user',
               'content': <String, dynamic>{
                 'type': 'text',
                 'text':
-                    'Call get_site_survey and export_audit_summary via LanKinetix Local MCP. '
-                    'Summarize room-by-room Wi-Fi RSSI coverage using LanKinetix thresholds (>= -60 dBm Strong, -61..-70 Good, -71..-78 Weak, < -78 dBm Dead Spot) '
+                    'Call scan_wifi, get_site_survey, and export_audit_summary via LanKinetix Local MCP. '
+                    'Summarize live 802.11 channel crowding/security (flagging any OPEN or Virtual Guest LAA SSIDs) alongside room-by-room Wi-Fi RSSI coverage using LanKinetix thresholds (>= -60 dBm Strong, -61..-70 Good, -71..-78 Weak, < -78 dBm Dead Spot) '
                     'and recommend where to add or relocate access points.',
               },
             },
@@ -768,6 +1085,10 @@ class LanKinetixMcpServer {
       final Map<String, dynamic> payload;
       switch (toolName) {
         case 'lookup_oui':
+          final extra = args.keys.where((k) => k != 'mac').toList();
+          if (extra.isNotEmpty) {
+            return _error(id, -32602, 'Invalid params: unexpected argument(s): ${extra.join(', ')}');
+          }
           final mac = args['mac'];
           if (mac is! String || mac.trim().isEmpty) {
             return _error(id, -32602, 'Invalid params: `mac` string is required');
@@ -775,18 +1096,40 @@ class LanKinetixMcpServer {
           payload = await backend.lookupOui(mac);
           break;
         case 'scan_subnet':
+          if (args.isNotEmpty) {
+            return _error(id, -32602, 'Invalid params: `scan_subnet` accepts no arguments');
+          }
           payload = await backend.scanSubnet();
           break;
+        case 'scan_wifi':
+          if (args.isNotEmpty) {
+            return _error(id, -32602, 'Invalid params: `scan_wifi` accepts no arguments');
+          }
+          payload = await backend.scanWifi();
+          break;
         case 'diff_baseline':
+          if (args.isNotEmpty) {
+            return _error(id, -32602, 'Invalid params: `diff_baseline` accepts no arguments');
+          }
           payload = await backend.diffBaseline();
           break;
         case 'get_site_survey':
+          if (args.isNotEmpty) {
+            return _error(id, -32602, 'Invalid params: `get_site_survey` accepts no arguments');
+          }
           payload = await backend.getSiteSurvey();
           break;
         case 'list_safe_mode_hosts':
+          if (args.isNotEmpty) {
+            return _error(id, -32602, 'Invalid params: `list_safe_mode_hosts` accepts no arguments');
+          }
           payload = await backend.listSafeModeHosts();
           break;
         case 'export_audit_summary':
+          final extra = args.keys.where((k) => k != 'venue').toList();
+          if (extra.isNotEmpty) {
+            return _error(id, -32602, 'Invalid params: unexpected argument(s): ${extra.join(', ')}');
+          }
           final venueRaw = args['venue'];
           if (venueRaw != null && venueRaw is! String) {
             return _error(id, -32602, 'Invalid params: `venue` must be a string');
