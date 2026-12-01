@@ -3,6 +3,7 @@
 # LanKinetix CLI, L2 Desktop Bridge & Local MCP Server
 
 [![LanKinetix MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
+[![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/affinity-ops/lankinetix-cli)
 [![Version](https://img.shields.io/badge/CLI-v3.2.6-065F46?style=flat-square&labelColor=0F172A)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.2.6)
 [![MCP TDQS](https://img.shields.io/badge/MCP%20TDQS-4.7%2F5%20(Grade%20A)-065F46?style=flat-square&labelColor=0F172A)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Read-Only MCP](https://img.shields.io/badge/MCP%20Tools-7%20Read--Only-075985?style=flat-square&labelColor=0F172A)](#local-read-only-mcp-server-lankinetix-mcp)
