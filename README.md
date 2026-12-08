@@ -1,4 +1,4 @@
-[![LanKinetix — Local-First Network Intelligence, Hardware Safe-Mode & Zero Cloud Tracking](https://lankinetix.com/assets/screenshots/feature_graphic_1024x500.png)](https://lankinetix.com)
+[![LanKinetix — Local-First Network Intelligence, Hardware Safe-Mode & Zero Cloud Tracking](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/feature_graphic_1024x500.png)](https://lankinetix.com)
 
 # LanKinetix CLI, L2 Desktop Bridge & Local MCP Server
 
@@ -133,9 +133,9 @@ This free CLI & Bridge pairs seamlessly with the full **LanKinetix Desktop** and
 
 | **3D & 2D Multi-Tier L2 Topology** | **2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer** |
 | :---: | :---: |
-| [![LanKinetix 3D & 2D Multi-Tier L2 Network Topology](https://lankinetix.com/assets/screenshots/tablet_01_topology_split_deck_1920x1080.png)](https://lankinetix.com/features.html)<br>*Gateway → Switch → Safe-Mode Receipt Printer & EPOS* | [![LanKinetix 2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer](https://lankinetix.com/assets/screenshots/rf-spectrum.png)](https://lankinetix.com/features.html)<br>*Regulatory domains & optimal channel recommendation* |
+| [![LanKinetix 3D & 2D Multi-Tier L2 Network Topology](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/tablet_01_topology_split_deck_1920x1080.png)](https://lankinetix.com/features.html)<br>*Gateway → Switch → Safe-Mode Receipt Printer & EPOS* | [![LanKinetix 2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/rf-spectrum.png)](https://lankinetix.com/features.html)<br>*Regulatory domains & optimal channel recommendation* |
 | **1 Hz Wi-Fi Walk-Test & Dead-Spot Logger** | **JSON Pipeline, Home Assistant & Handover PDFs** |
-| [![LanKinetix Live 1 Hz Wi-Fi Walk-Test Gauge](https://lankinetix.com/assets/screenshots/tablet_02_walk_test_survey_1920x1080.png)](https://lankinetix.com/features.html)<br>*24-zone room survey & AP roaming counter* | [![LanKinetix JSON Pipeline & Handover PDF Export](https://lankinetix.com/assets/screenshots/desktop-bridge.png)](https://lankinetix.com/sample-audit-report.html)<br>*Click to view a live A4 handover report* |
+| [![LanKinetix Live 1 Hz Wi-Fi Walk-Test Gauge](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/tablet_02_walk_test_survey_1920x1080.png)](https://lankinetix.com/features.html)<br>*24-zone room survey & AP roaming counter* | [![LanKinetix JSON Pipeline & Handover PDF Export](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/desktop-bridge.png)](https://lankinetix.com/sample-audit-report.html)<br>*Click to view a live A4 handover report* |
 
 ---
 
@@ -160,13 +160,13 @@ The CLI, Companion L2 Bridge (`:8787`), and MCP server in this repo are **free f
 #### LanKinetix Desktop Edition — **£29 One-Time (1 Seat, Perpetual)**
 - Built for homelabbers, sysadmins, and prosumers leaving cloud subscriptions behind.
 - Full native Desktop GUI with **embedded `:8787` L2 Bridge**, 60 FPS 3D Subnet Orbit, **Architectural Floorplan IDW & `-60 / -70 / -78 dBm` Iso-Contour Heatmaps**, Enterprise Multi-Vendor AP OUI Allowlist, and 100% offline RFC 8032 Ed25519 licensing.
-- **Availability:** `Windows x64` and `Linux x64` (`.deb` & `.tar.gz`) downloads are **live now**; notarized macOS `.dmg` coming soon — **included in your paid licence**.
+- **Availability:** Apple-notarized **macOS Universal (`arm64` + `x86_64`) `.dmg`**, **Windows `x64`**, and **Linux `x64` (`.deb` & `.tar.gz`)** downloads are **live now** and included in your paid licence.
 - **[Buy Desktop (£29) via Polar →](https://buy.polar.sh/polar_cl_jJy3CPW80rMxGuF543bfPBn3HZLiSAsZFcznX0PNM4q)** &nbsp;•&nbsp; [For Homelabs & Home Assistant](https://lankinetix.com/for-homelab.html)
 
 #### LanKinetix Commercial Multi-Tech — **£149 / year (3 Named Technicians)**
 - Built for UK & international Wi-Fi, CCTV, fibre, and EPOS field installers and MSPs.
 - Everything in Desktop for **3 named technicians** plus **White-Label Client A4 Handover PDFs** (your company name, logo & sign-off), **Before-vs-After Floorplan Iso-Contour sheets**, and 1-tap Mobile ↔ Desktop `.lankinetix.json` / `/api/survey` handoff.
-- **Availability:** `Windows x64` and `Linux x64` ready now; notarized macOS `.dmg` coming soon — **included in your paid licence**.
+- **Availability:** Apple-notarized **macOS Universal (`arm64` + `x86_64`) `.dmg`**, **Windows `x64`**, and **Linux `x64` (`.deb` & `.tar.gz`)** downloads are **live now** and included in your paid licence.
 - **[Buy Commercial (£149/yr) via Polar →](https://buy.polar.sh/polar_cl_z4L6afvfXhnD8bwj3Q293pwVU0eDAySZYjN5W3mUCE0)** &nbsp;•&nbsp; [**View Live Sample A4 Handover PDF →**](https://lankinetix.com/sample-audit-report.html) &nbsp;•&nbsp; [For Installers & MSPs](https://lankinetix.com/for-installers.html)
 
 > **14-Day Refund Window & 100% Offline Activation:** Checkout is handled by **Polar** (Merchant of Record with automatic VAT invoices). Download your Desktop binaries immediately after checkout; your signed **`LK1-...` Ed25519 licence key** arrives by email within about a minute and verifies **100% offline** with no cloud accounts or remote licence check-ins.
