@@ -116,6 +116,9 @@ class SiteSurveyProjectSnapshot {
     final rawL2 = _safeInt(raw['l2ClientCount']) ?? 0;
     final parentIpRaw = (raw['parentNodeIp'] ?? '').toString().trim();
     final parentIp = (parentIpRaw == 'INTERNET' || Ipv4.isValid(parentIpRaw)) ? parentIpRaw : '';
+    final upstreamIpRaw = (raw['upstreamIp'] ?? '').toString().trim();
+    final upstreamIp = (upstreamIpRaw == 'INTERNET' || Ipv4.isValid(upstreamIpRaw)) ? upstreamIpRaw : '';
+    final upstreamSource = BridgeProtocol.sanitizeText(raw['upstreamSource'], maxLength: 96);
     final ipv6s = <String>[];
     final rawIpv6 = raw['ipv6Addresses'];
     if (rawIpv6 is List) {
@@ -151,6 +154,8 @@ class SiteSurveyProjectSnapshot {
       'latencyMs': latencyMs,
       'openPorts': ports,
       'parentNodeIp': parentIp,
+      if (upstreamIp.isNotEmpty) 'upstreamIp': upstreamIp,
+      if (upstreamSource.isNotEmpty) 'upstreamSource': upstreamSource,
       if (rawL2 > 0) 'l2ClientCount': rawL2.clamp(0, 1024),
       if (ipv6s.isNotEmpty) 'ipv6Addresses': ipv6s,
     };
@@ -374,7 +379,7 @@ class SiteSurveyStore {
   Future<void> load() async {
     _current = null;
     try {
-      if (await FileSystemEntity.isLink(file.path)) return;
+      await refuseSymlinkPathAndAncestors(file.path, 'site survey file');
       if (!await file.exists()) return;
       final len = await file.length();
       if (len <= 0 || len > BridgeProtocol.maxSurveyRequestBodyBytes) return;
@@ -411,7 +416,11 @@ class SiteSurveyStore {
   Future<void> clear() {
     _current = null;
     final next = _writeChain.catchError((Object _) {}).then((_) async {
-      if (await FileSystemEntity.isLink(file.path)) return;
+      try {
+        await refuseSymlinkPathAndAncestors(file.path, 'site survey file');
+      } on BridgeSecurityException {
+        return;
+      }
       if (await file.exists()) await file.delete();
     });
     _writeChain = next;

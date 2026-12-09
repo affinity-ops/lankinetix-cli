@@ -15,13 +15,15 @@ import 'dart:typed_data';
 import '../bridge/bridge_cli.dart';
 import '../bridge/bridge_credentials.dart';
 import '../bridge/platform_parsers.dart';
+import '../bridge/site_survey_store.dart';
 import '../bridge/system_probes.dart';
 import '../bridge/terminal_output.dart';
 import '../shared/commercial_audit_report.dart';
+import '../shared/floorplan_heatmap.dart';
 import '../shared/ipv4.dart';
 import 'mcp_server.dart';
 
-const String _cliVersion = '3.2.6';
+const String _cliVersion = '3.2.7';
 
 const String _cliUsage = '''
 LanKinetix Standalone CLI v$_cliVersion — ASAI (Affinity Smart AI)
@@ -32,7 +34,7 @@ Usage:
 
 Commands:
   (no command)            Launch interactive LanKinetix CLI console (scans LAN + menu)
-  scan                    Run L2 ARP + UPnP/HTTP/mDNS host enrichment scan
+  scan                    Run L2 ARP + OS PTR/HTTP/UPnP host enrichment scan
   wifi                    Run Wi-Fi BSSID spectrum & Virtual Guest LAA (0x02) audit
   airspace                Capture live 802.11 client stations via Radiotap (tcpdump -I)
   guest                   Sweep isolated Guest /24 subnet via Gateway DNS PTR forwarder
@@ -411,17 +413,27 @@ LanDiffResult computeLanHostDiff(
     return Ipv4.normalizeMac((h['mac'] ?? '').toString());
   }
 
-  Map<String, Map<String, dynamic>> indexHosts(List<Map<String, dynamic>> hosts) {
-    final macCounts = <String, int>{};
+  final duplicatedMacs = <String>{};
+  void countMacs(List<Map<String, dynamic>> hosts) {
+    final counts = <String, int>{};
     for (final h in hosts) {
       final m = effectiveMac(h);
-      if (m.isNotEmpty) macCounts[m] = (macCounts[m] ?? 0) + 1;
+      if (m.isEmpty) continue;
+      final next = (counts[m] ?? 0) + 1;
+      counts[m] = next;
+      if (next > 1) duplicatedMacs.add(m);
     }
+  }
+
+  countMacs(previousHosts);
+  countMacs(currentHosts);
+
+  Map<String, Map<String, dynamic>> indexHosts(List<Map<String, dynamic>> hosts) {
     final out = <String, Map<String, dynamic>>{};
     for (final h in hosts) {
       final m = effectiveMac(h);
       final ip = (h['ip'] ?? '').toString().trim();
-      final key = (m.isNotEmpty && (macCounts[m] ?? 0) == 1)
+      final key = (m.isNotEmpty && !duplicatedMacs.contains(m))
           ? 'mac:$m'
           : (m.isNotEmpty ? 'mac:$m|$ip' : 'ip:$ip');
       out[key] = h;
@@ -524,32 +536,61 @@ String _stripTrailingSeparatorsCli(String path) {
   return p;
 }
 
-/// Refuses symbolic links when opening config directories, profiles, or export paths.
-Future<void> _refuseSymlinkEntity(String path, {required String kind}) async {
-  final clean = _stripTrailingSeparatorsCli(path);
-  if (await FileSystemEntity.isLink(clean) || Link(clean).existsSync()) {
-    throw BridgeSecurityException('Refusing symlinked $kind: $clean');
+/// Tokenizes an interactive REPL command line while preserving quoted arguments
+/// (e.g. `export --venue "Harbour Cafe" --out '/tmp/my reports'`).
+List<String> tokenizeCliLine(String line) {
+  final tokens = <String>[];
+  final buf = StringBuffer();
+  String? quote;
+  bool hasToken = false;
+  for (int i = 0; i < line.length; i++) {
+    final ch = line[i];
+    if (quote != null) {
+      if (ch == '\\' && quote == '"' && i + 1 < line.length) {
+        buf.write(line[++i]);
+      } else if (ch == quote) {
+        quote = null;
+      } else {
+        buf.write(ch);
+      }
+      hasToken = true;
+    } else if (ch == '"' || ch == "'") {
+      quote = ch;
+      hasToken = true;
+    } else if (ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n') {
+      if (hasToken) {
+        tokens.add(buf.toString());
+        buf.clear();
+        hasToken = false;
+      }
+    } else {
+      buf.write(ch);
+      hasToken = true;
+    }
   }
+  if (hasToken) {
+    tokens.add(buf.toString());
+  }
+  return tokens;
 }
 
-/// Validates and ensures [rawDir] is a real, non-symlinked directory.
+/// Refuses symbolic links at [path] and every ancestor directory leading to it.
+Future<void> _refuseSymlinkEntity(String path, {required String kind}) =>
+    refuseSymlinkPathAndAncestors(path, kind);
+
+/// Validates and ensures [rawDir] is a real, non-symlinked directory with no symlinked ancestors.
 Future<Directory> resolveSafeExportDirectory(String rawDir) async {
   final trimmed = _stripTrailingSeparatorsCli(rawDir.trim());
   if (trimmed.isEmpty) {
     throw ArgumentError('Export directory cannot be empty.');
   }
-  await _refuseSymlinkEntity(trimmed, kind: 'export directory');
-  // Also reject immediate parent symlink (e.g. /path/to/symlink_dir/child).
-  final parentPath = Directory(trimmed).parent.path;
-  if (parentPath != trimmed && parentPath != '/' && parentPath != '/var' && parentPath != '/tmp') {
-    await _refuseSymlinkEntity(parentPath, kind: 'export parent directory');
-  }
+  await refuseSymlinkPathAndAncestors(trimmed, 'export directory');
   if (await FileSystemEntity.isFile(trimmed)) {
     throw BridgeSecurityException('Export path points to an existing file, not a directory: $trimmed');
   }
   final dir = Directory(trimmed);
   await dir.create(recursive: true);
-  await _refuseSymlinkEntity(dir.path, kind: 'export directory');
+  await refuseSymlinkPathAndAncestors(dir.path, 'export directory');
   return dir;
 }
 
@@ -652,7 +693,15 @@ Future<int> runStandaloneCli(
     return 0;
   }
   if (parsed.command == 'version') {
-    outSink.writeln('LanKinetix Standalone CLI v$_cliVersion (ASAI // Affinity Smart AI)');
+    if (parsed.json) {
+      outSink.writeln(jsonEncode(<String, dynamic>{
+        'name': 'lankinetix',
+        'version': _cliVersion,
+        'vendor': 'ASAI // Affinity Smart AI',
+      }));
+    } else {
+      outSink.writeln('LanKinetix Standalone CLI v$_cliVersion (ASAI // Affinity Smart AI)');
+    }
     return 0;
   }
 
@@ -750,7 +799,7 @@ Future<int> runStandaloneCli(
           await _runDiffCommand(ctx, saveBaseline: !parsed.noSave);
           return 0;
         case 'export':
-          await _runLanScan(ctx);
+          await _runLanScan(ctx, saveProfile: !parsed.currentOnly);
           await _runWifiScan(ctx, emitJson: false);
           await _runGuestSubnetScan(ctx, emitJson: false);
           await _exportReport(
@@ -768,7 +817,12 @@ Future<int> runStandaloneCli(
   }
 
   // Default interactive mode: run initial LAN scan, then open interactive command loop
-  await _runLanScan(ctx);
+  try {
+    await _runLanScan(ctx);
+  } on BridgeSecurityException catch (e) {
+    errSink.writeln('Security error: ${e.message}');
+    return 1;
+  }
   await _runInteractiveLoop(ctx);
   return 0;
 }
@@ -978,12 +1032,17 @@ Future<int> _runWolCommand(
 
   RawDatagramSocket? socket;
   final sentTargets = <String>[];
+  SocketException? lastSocketErr;
   try {
     socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
     socket.broadcastEnabled = true;
     for (final t in targets) {
-      final sent = socket.send(packet, InternetAddress(t), port);
-      if (sent > 0) sentTargets.add(t);
+      try {
+        final sent = socket.send(packet, InternetAddress(t), port);
+        if (sent > 0) sentTargets.add(t);
+      } on SocketException catch (e) {
+        lastSocketErr = e;
+      }
     }
   } on SocketException catch (e) {
     errSink.writeln('Socket error sending Wake-on-LAN packet: ${e.message}');
@@ -995,7 +1054,8 @@ Future<int> _runWolCommand(
     socket?.close();
   }
   if (sentTargets.isEmpty) {
-    errSink.writeln('Error: Failed to transmit Wake-on-LAN datagram to ${targets.join(', ')}:$port.');
+    final detail = lastSocketErr != null ? ' (${lastSocketErr.message})' : '';
+    errSink.writeln('Error: Failed to transmit Wake-on-LAN datagram to ${targets.join(', ')}:$port$detail.');
     return 1;
   }
 
@@ -1003,7 +1063,8 @@ Future<int> _runWolCommand(
     outSink.writeln(jsonEncode(<String, dynamic>{
       'mac': normMac,
       'port': port,
-      'targets': targets.toList(),
+      'targets': sentTargets,
+      'attemptedTargets': targets.toList(),
       'bytesSent': packet.length,
       'sent': true,
     }));
@@ -1011,7 +1072,7 @@ Future<int> _runWolCommand(
     String mint(String s) => useAnsi ? '\x1B[1;38;5;48m$s\x1B[0m' : s;
     outSink.writeln(
       '${mint('✓')} Sent ${packet.length}-byte Wake-on-LAN magic packet for $normMac '
-      'to ${targets.join(', ')} on UDP/$port.',
+      'to ${sentTargets.join(', ')} on UDP/$port.',
     );
   }
   return 0;
@@ -1125,8 +1186,13 @@ Future<void> _runLanScan(_CliContext ctx, {bool saveProfile = true}) async {
     ctx.out.writeln('\n${ctx.cyan('⟳')} ${ctx.bold('Sweeping /24 ARP table & enriching active LAN hosts (${subnetPrefix.isEmpty ? 'local' : '$subnetPrefix.0/24'})...')}');
   }
 
+  final localIps = await localIpv4Addresses();
+  ArpWakeResult wakeRes = const ArpWakeResult.skipped();
   if (subnetPrefix.isNotEmpty) {
-    await ctx.enricher.wakeSubnetArpCache(subnetPrefix);
+    wakeRes = await ctx.enricher.wakeSubnetArpCache(subnetPrefix, excludeIps: localIps);
+    if (!wakeRes.succeeded && wakeRes.warning != null && !ctx.jsonMode) {
+      ctx.out.writeln('${ctx.amber('!')} ${wakeRes.warning}');
+    }
   }
   if (ctx.gatewayIp.isNotEmpty) {
     await ctx.enricher.scrapeGatewayAttachedDevices(ctx.gatewayIp);
@@ -1134,8 +1200,8 @@ Future<void> _runLanScan(_CliContext ctx, {bool saveProfile = true}) async {
 
   final rawArp = await ctx.arpReader.read();
   final rawIpv6 = await ctx.ipv6Reader.read().timeout(const Duration(seconds: 5), onTimeout: () => const []);
-  final ipv6ByMac = groupIpv6ByMac(rawIpv6.where((e) => isReportableIpv6Neighbor(e.ip, e.mac)));
-  final localIps = await localIpv4Addresses();
+  final reportableIpv6 = rawIpv6.where((e) => isReportableIpv6Neighbor(e.ip, e.mac)).toList();
+  final ipv6ByMac = groupIpv6ByMac(reportableIpv6);
   final validEntries = <ArpEntry>[];
   final seenIps = <String>{};
   for (final e in rawArp) {
@@ -1205,14 +1271,18 @@ Future<void> _runLanScan(_CliContext ctx, {bool saveProfile = true}) async {
   stopwatch.stop();
   rows.sort((a, b) => _compareIps((a['ip'] ?? '').toString(), (b['ip'] ?? '').toString()));
   final cidr = _currentSubnetCidr(ctx);
-  final isIsolated = rows.length == 1 && (rows.first['ip'] ?? '').toString() == ctx.gatewayIp;
+  final isIsolated = wakeRes.attempted &&
+      wakeRes.succeeded &&
+      rows.length == 1 &&
+      (rows.first['ip'] ?? '').toString() == ctx.gatewayIp;
   final discoveryPlanes = <String>[
+    if (wakeRes.attempted && wakeRes.succeeded) 'UDP ARP Warm-Up',
     'Kernel L2 ARP',
     if (rows.any((r) => (r['latencyMs'] as num? ?? 0) > 0 || (r['openPorts'] as List? ?? const []).isNotEmpty))
       'Safe TCP/ICMP Probe',
     if (rows.any((r) => (r['upnpFriendlyName'] ?? '').toString().isNotEmpty || (r['hostname'] ?? '').toString().isNotEmpty))
-      'mDNS/UPnP/NetBIOS',
-    if (rawIpv6.isNotEmpty) 'IPv6 NDP',
+      'OS PTR / HTTP / UPnP',
+    if (reportableIpv6.isNotEmpty) 'IPv6 NDP',
   ];
   ctx.lastLanReport = <String, dynamic>{
     'scannedAt': DateTime.now().toUtc().toIso8601String(),
@@ -1222,8 +1292,10 @@ Future<void> _runLanScan(_CliContext ctx, {bool saveProfile = true}) async {
     'gatewayIp': ctx.gatewayIp,
     'gatewayMac': ctx.gatewayMac,
     'clientIsolationDetected': isIsolated,
+    'arpSweepSucceeded': wakeRes.succeeded,
+    'arpSweepWarning': wakeRes.warning,
     'hostCount': rows.length,
-    'ipv6NeighborCount': rawIpv6.length,
+    'ipv6NeighborCount': reportableIpv6.length,
     'hosts': rows,
   };
   ctx.siteSubnetsByCidr[cidr] = SubnetAuditSnapshot(
@@ -1287,7 +1359,11 @@ Future<void> _runDiffCommand(_CliContext ctx, {required bool saveBaseline}) asyn
 
   ctx.out.writeln('\n${ctx.mint('■ BASELINE DIFF ($cidr)')}');
   if (!baselineExisted) {
-    ctx.out.writeln('  ${ctx.cyan('ℹ')} No prior baseline existed for $cidr — recorded current scan (${currentHosts.length} hosts).');
+    ctx.out.writeln(
+      saveBaseline
+          ? '  ${ctx.cyan('ℹ')} No prior baseline existed for $cidr — recorded current scan (${currentHosts.length} hosts).'
+          : '  ${ctx.cyan('ℹ')} No prior baseline existed for $cidr — baseline NOT saved (--no-save; ${currentHosts.length} hosts online).',
+    );
     return;
   }
 
@@ -1337,25 +1413,58 @@ Future<void> _runWifiScan(_CliContext ctx, {bool emitJson = true}) async {
   }
   ctx.lastWifiNetworks = res.networks;
 
-  if (ctx.jsonMode) {
-    if (emitJson) {
-      ctx.out.writeln(jsonEncode(<String, dynamic>{
-        'scannedAt': DateTime.now().toUtc().toIso8601String(),
-        'supported': true,
-        'radioCount': res.networks.length,
-        'radios': res.networks.map((n) => n.toJson()).toList(),
-      }));
-    }
-    return;
-  }
-
   final primaryBssids = <String>[
     if (ctx.gatewayMac.isNotEmpty) ctx.gatewayMac,
     for (final n in res.networks)
       if (n.isConnected && n.bssid.isNotEmpty) n.bssid,
   ];
+  final bssidRedacted = res.networks.isNotEmpty &&
+      res.networks.every((n) => Ipv4.normalizeMac(n.bssid).isEmpty);
+  final ssidRedacted = res.networks.isNotEmpty &&
+      res.networks.every((n) => n.ssid.trim().toLowerCase() == '<redacted>');
+
+  if (ctx.jsonMode) {
+    if (emitJson) {
+      int openCount = 0;
+      int guestCount = 0;
+      final enrichedRadios = <Map<String, dynamic>>[];
+      for (final n in res.networks) {
+        final normBssid = Ipv4.normalizeMac(n.bssid);
+        final secUpper = n.security.trim().toUpperCase();
+        final isOpen = secUpper.isEmpty || secUpper == 'OPEN' || secUpper == 'NONE';
+        final isGuest = normBssid.isNotEmpty &&
+            !n.isConnected &&
+            primaryBssids.any((p) => Ipv4.isVirtualGuestBssidOf(normBssid, p));
+        if (isOpen) openCount++;
+        if (isGuest) guestCount++;
+        enrichedRadios.add(<String, dynamic>{
+          ...n.toJson(),
+          'security': isOpen ? 'OPEN' : n.security,
+          'vendor': normBssid.isNotEmpty ? ctx.oui.lookup(normBssid) : '',
+          'isVirtualGuestLaa': isGuest,
+        });
+      }
+      ctx.out.writeln(jsonEncode(<String, dynamic>{
+        'scannedAt': DateTime.now().toUtc().toIso8601String(),
+        'supported': true,
+        'source': res.source,
+        'bssidRedacted': bssidRedacted,
+        'ssidRedacted': ssidRedacted,
+        'openNetworkCount': openCount,
+        'virtualGuestCount': guestCount,
+        'radioCount': enrichedRadios.length,
+        'radios': enrichedRadios,
+      }));
+    }
+    return;
+  }
 
   ctx.out.writeln('\n${ctx.mint('■ WI-FI SPECTRUM & VIRTUAL GUEST VAP AUDIT (${res.networks.length} radios)')}');
+  if (bssidRedacted) {
+    ctx.out.writeln(
+      '  ${ctx.amber('!')} OS redacted all Wi-Fi BSSIDs (Location Services / OS privacy); OUI vendor and Virtual Guest LAA checks unavailable.',
+    );
+  }
   ctx.out.writeln(ctx.dim('  SSID                      BSSID               CH / BAND        RSSI      CLASSIFICATION'));
   ctx.out.writeln(ctx.dim('  ────────────────────────  ──────────────────  ───────────────  ────────  ──────────────────────────────'));
 
@@ -1483,8 +1592,9 @@ Future<void> _runGuestSubnetScan(_CliContext ctx, {bool emitJson = true}) async 
 }
 
 Future<void> _runAirspaceScan(_CliContext ctx) async {
+  final dwellSec = (ctx.airspaceScanner.dwellDuration.inMilliseconds / 1000.0).toStringAsFixed(1);
   if (!ctx.jsonMode) {
-    ctx.out.writeln('\n${ctx.cyan('⟳')} ${ctx.bold('Capturing 802.11 Radiotap frames (3.5s dwell via tcpdump -I)...')}');
+    ctx.out.writeln('\n${ctx.cyan('⟳')} ${ctx.bold('Capturing 802.11 Radiotap frames (${dwellSec}s dwell via tcpdump -I)...')}');
   }
   if (ctx.lastWifiNetworks.isEmpty) {
     final w = await ctx.wifiScanner.scan();
@@ -1513,7 +1623,11 @@ Future<void> _runAirspaceScan(_CliContext ctx) async {
       }));
     } else {
       ctx.out.writeln('  ${ctx.red('✗')} ${res.reason}');
-      ctx.out.writeln('  ${ctx.dim('Tip: Run `sudo chmod o+r /dev/bpf*` once in your terminal to allow non-root 802.11 capture.')}');
+      if (Platform.isMacOS) {
+        ctx.out.writeln('  ${ctx.dim('Tip: Run `sudo chmod o+r /dev/bpf*` once in your terminal to allow non-root 802.11 capture.')}');
+      } else if (Platform.isLinux) {
+        ctx.out.writeln('  ${ctx.dim('Tip: Run with sudo or grant CAP_NET_RAW/CAP_NET_ADMIN to tcpdump on a monitor-capable Wi-Fi adapter.')}');
+      }
     }
     return;
   }
@@ -1570,7 +1684,10 @@ Future<void> _runAirspaceScan(_CliContext ctx) async {
     String sigDist = '—';
     if (s.rssiDbm != null) {
       final freq = (s.frequencyMhz ?? 2412).toDouble();
-      final exp = (27.55 - (20.0 * math.log(freq) / math.ln10) + s.rssiDbm!.abs()) / 20.0;
+      // Approximate FSPL assuming typical +15 dBm client TX power (pathLoss = txPower - rssiDbm).
+      const assumedTxDbm = 15.0;
+      final pathLossDb = (assumedTxDbm - s.rssiDbm!).clamp(10.0, 120.0);
+      final exp = (pathLossDb - (20.0 * math.log(freq) / math.ln10) + 27.55) / 20.0;
       final distM = math.pow(10.0, exp).clamp(0.2, 250.0);
       sigDist = '${s.rssiDbm} dBm (~${distM.toStringAsFixed(1)}m)';
     }
@@ -1732,7 +1849,7 @@ Future<void> _exportReport(
       subnetCidr: currentCidr,
       gatewayIp: ctx.gatewayIp,
       gatewayMac: ctx.gatewayMac,
-      clientIsolationDetected: hosts.length == 1 && hosts.first['ip'] == ctx.gatewayIp,
+      clientIsolationDetected: ctx.lastLanReport['clientIsolationDetected'] == true,
       scannedAt: scannedAt,
       scanDurationMs: scanMs,
       discoveryMethods: methods,
@@ -1744,14 +1861,78 @@ Future<void> _exportReport(
     }
   }
 
-  final subnetsList = currentOnly
-      ? <SubnetAuditSnapshot>[if (currentSnapshot != null) currentSnapshot]
-      : (ctx.siteSubnetsByCidr.values.toList()..sort((a, b) => a.subnetCidr.compareTo(b.subnetCidr)));
+  // Load synced site_survey.json (walk-test waypoints, floorplan, mobile subnets) if present.
+  SiteSurveyProjectSnapshot? syncedSurvey;
+  final configDir = resolveConfigDir(override: ctx.configDirOverride);
+  final surveyFile = File('${configDir.path}${Platform.pathSeparator}${BridgeFiles.siteSurvey}');
+  await refuseSymlinkPathAndAncestors(configDir.path, 'config directory');
+  await refuseSymlinkPathAndAncestors(surveyFile.path, BridgeFiles.siteSurvey);
+  if (await surveyFile.exists()) {
+    final store = SiteSurveyStore(surveyFile);
+    await store.load();
+    syncedSurvey = store.current;
+  }
+
+  final subnetsByCidr = <String, SubnetAuditSnapshot>{};
+  if (currentOnly) {
+    if (currentSnapshot != null) subnetsByCidr[currentSnapshot.subnetCidr] = currentSnapshot;
+  } else {
+    subnetsByCidr.addAll(ctx.siteSubnetsByCidr);
+    if (syncedSurvey != null) {
+      for (final raw in syncedSurvey.scannedSubnets) {
+        final snap = SubnetAuditSnapshot.fromJson(raw);
+        if (snap.subnetCidr.isNotEmpty) {
+          subnetsByCidr.putIfAbsent(snap.subnetCidr, () => snap);
+        }
+      }
+    }
+  }
+  if (ctx.lastGuestHosts.isNotEmpty) {
+    final byGuestPrefix = <String, List<Map<String, dynamic>>>{};
+    for (final g in ctx.lastGuestHosts) {
+      final ip = (g['ip'] ?? '').trim();
+      final pfx = Ipv4.slash24Prefix(ip);
+      if (pfx.isEmpty) continue;
+      final mac = Ipv4.normalizeMac(g['mac'] ?? '');
+      byGuestPrefix.putIfAbsent(pfx, () => <Map<String, dynamic>>[]).add(<String, dynamic>{
+        'ip': ip,
+        'mac': mac,
+        'macSource': mac.isNotEmpty ? 'Gateway_Guest_Table' : 'Unresolved_Standalone',
+        'discoveryMethod': g['source'] ?? 'Cross-Subnet Gateway DNS PTR',
+        'vendor': mac.isNotEmpty ? ctx.oui.lookup(mac) : '',
+        'hostname': g['hostname'] ?? '',
+      });
+    }
+    for (final entry in byGuestPrefix.entries) {
+      final guestCidr = '${entry.key}.0/24';
+      subnetsByCidr.putIfAbsent(
+        guestCidr,
+        () => SubnetAuditSnapshot(
+          subnetCidr: guestCidr,
+          ssid: 'Isolated Guest Subnet',
+          gatewayIp: '${entry.key}.1',
+          clientIsolationDetected: true,
+          scannedAt: DateTime.now().toUtc(),
+          discoveryMethods: const <String>['Gateway Attached-Devices / DNS PTR'],
+          hosts: entry.value,
+        ),
+      );
+    }
+  }
+  final subnetsList = subnetsByCidr.values.toList()
+    ..sort((a, b) => a.subnetCidr.compareTo(b.subnetCidr));
+
+  final walkWaypoints = syncedSurvey?.zoneSurveyWaypoints ?? const <Map<String, dynamic>>[];
+  final floorplanData = syncedSurvey?.floorplan != null
+      ? FloorplanSurveyData.fromJson(syncedSurvey!.floorplan)
+      : null;
 
   final cleanedVenue = venueOverride != null ? sanitizeVenueTitle(venueOverride) : '';
   final venueTitle = cleanedVenue.isNotEmpty
       ? cleanedVenue
-      : 'Multi-Subnet Network Audit (${subnetsList.length} Subnet${subnetsList.length == 1 ? '' : 's'})';
+      : (syncedSurvey != null && syncedSurvey.projectName.isNotEmpty
+          ? syncedSurvey.projectName
+          : 'Multi-Subnet Network Audit (${subnetsList.length} Subnet${subnetsList.length == 1 ? '' : 's'})');
 
   final outDir = outDirOverride != null
       ? await resolveSafeExportDirectory(outDirOverride)
@@ -1764,6 +1945,14 @@ Future<void> _exportReport(
   await _refuseSymlinkEntity(file.path, kind: 'JSON report output');
   await _refuseSymlinkEntity(htmlFile.path, kind: 'HTML report output');
 
+  final wifiRows = <Map<String, dynamic>>[
+    for (final n in ctx.lastWifiNetworks)
+      <String, dynamic>{
+        ...n.toJson(),
+        'vendor': Ipv4.normalizeMac(n.bssid).isNotEmpty ? ctx.oui.lookup(n.bssid) : '',
+      },
+  ];
+
   final payload = <String, dynamic>{
     'generator': 'LanKinetix Standalone CLI v$_cliVersion',
     'developer': 'Patrick Matthews | ASAI (Affinity Smart AI)',
@@ -1775,8 +1964,10 @@ Future<void> _exportReport(
     'multiSubnetSiteProfile': subnetsList.map((s) => s.toJson()).toList(),
     'lanReport': ctx.lastLanReport,
     'guestSubnetHosts': ctx.lastGuestHosts,
-    'wifiSpectrum': ctx.lastWifiNetworks.map((n) => n.toJson()).toList(),
+    'wifiSpectrum': wifiRows,
     'airspaceStations': ctx.lastAirspaceStations.map((s) => s.toJson()).toList(),
+    if (walkWaypoints.isNotEmpty) 'walkTestWaypoints': walkWaypoints,
+    if (floorplanData != null) 'floorplan': floorplanData.toJson(),
   };
   await file.writeAsString('${const JsonEncoder.withIndent('  ').convert(payload)}\n');
 
@@ -1785,7 +1976,9 @@ Future<void> _exportReport(
     venueTitle: venueTitle,
     platformLabel: 'LanKinetix Standalone CLI v$_cliVersion (${Platform.operatingSystem})',
     subnets: subnetsList,
-    wifiNetworks: ctx.lastWifiNetworks.map((n) => n.toJson()).toList(),
+    wifiNetworks: wifiRows,
+    walkTestWaypoints: walkWaypoints,
+    floorplan: floorplanData,
   );
   await htmlFile.writeAsString(html);
 
@@ -1834,76 +2027,107 @@ Future<void> _runInteractiveLoop(_CliContext ctx) async {
     if (line == null) break;
     final trimmed = line.trim();
     if (trimmed.isEmpty) continue;
-    final parts = trimmed.split(RegExp(r'\s+'));
+    final parts = tokenizeCliLine(trimmed);
+    if (parts.isEmpty) continue;
     final cmd = parts.first.toLowerCase();
 
-    if (cmd == 'q' || cmd == 'quit' || cmd == 'exit') {
-      ctx.out.writeln(ctx.dim('Shutting down LanKinetix CLI...'));
-      break;
-    } else if (cmd == '1' || cmd == 'scan' || cmd == 'lan') {
-      await _runLanScan(ctx);
-    } else if (cmd == '2' || cmd == 'wifi') {
-      await _runWifiScan(ctx);
-    } else if (cmd == '3' || cmd == 'airspace' || cmd == 'rf') {
-      await _runAirspaceScan(ctx);
-    } else if (cmd == '4' || cmd == 'guest') {
-      await _runGuestSubnetScan(ctx);
-    } else if (cmd == '5' || cmd == 'export') {
-      final exportParsed = cmd == 'export' && parts.length > 1
-          ? parseCliArgs(parts)
-          : const CliParsedArgs(command: 'export');
-      if (exportParsed.error != null) {
-        ctx.err.writeln(exportParsed.error);
+    try {
+      if (cmd == 'q' || cmd == 'quit' || cmd == 'exit') {
+        ctx.out.writeln(ctx.dim('Shutting down LanKinetix CLI...'));
+        break;
+      } else if (cmd == '1' || cmd == 'scan' || cmd == 'lan') {
+        await _runLanScan(ctx);
+      } else if (cmd == '2' || cmd == 'wifi') {
+        await _runWifiScan(ctx);
+      } else if (cmd == '3' || cmd == 'airspace' || cmd == 'rf') {
+        await _runAirspaceScan(ctx);
+      } else if (cmd == '4' || cmd == 'guest') {
+        await _runGuestSubnetScan(ctx);
+      } else if (cmd == '5' || cmd == 'export') {
+        final exportArgs = <String>['export', ...parts.sublist(1)];
+        final exportParsed = parseCliArgs(exportArgs);
+        if (exportParsed.error != null) {
+          ctx.err.writeln(exportParsed.error);
+        } else {
+          await _exportReport(
+            ctx,
+            venueOverride: exportParsed.venue,
+            outDirOverride: exportParsed.outDir,
+            currentOnly: exportParsed.currentOnly,
+          );
+        }
+      } else if (cmd == '6' || cmd == 'bridge' || cmd == '--bridge') {
+        final forwarded = parts.sublist(1);
+        final hasConfigDir = forwarded.any((a) => a == '--config-dir' || a.startsWith('--config-dir='));
+        final bridgeArgs = <String>[
+          ...forwarded,
+          if (!hasConfigDir && ctx.configDirOverride != null) ...<String>['--config-dir', ctx.configDirOverride!],
+        ];
+        await runBridgeCli(bridgeArgs, out: ctx.out, err: ctx.err);
+      } else if (cmd == 'd' || cmd == 'diff') {
+        final diffParsed = parseCliArgs(<String>['diff', ...parts.sublist(1)]);
+        if (diffParsed.error != null) {
+          ctx.err.writeln(diffParsed.error);
+        } else {
+          await _runDiffCommand(ctx, saveBaseline: !diffParsed.noSave);
+        }
+      } else if (cmd == 'p' || cmd == 'profile') {
+        final profParsed = parseCliArgs(<String>['profile', ...parts.sublist(1)]);
+        if (profParsed.error != null) {
+          ctx.err.writeln(profParsed.error);
+        } else {
+          final effective = CliParsedArgs(
+            command: 'profile',
+            positionals: profParsed.positionals.isEmpty ? const <String>['list'] : profParsed.positionals,
+            json: profParsed.json,
+            noColor: profParsed.noColor,
+            configDir: profParsed.configDir ?? ctx.configDirOverride,
+          );
+          final resCode = await _runProfileCommand(
+            effective,
+            outSink: ctx.out,
+            errSink: ctx.err,
+            useAnsi: ctx.ansi && !effective.noColor,
+          );
+          final action = effective.positionals.first.toLowerCase();
+          if (resCode == 0 && (action == 'clear' || action == 'reset')) {
+            ctx.siteSubnetsByCidr.clear();
+            ctx.profileLoadCorrupted = false;
+          }
+        }
+      } else if (cmd == 'oui') {
+        final ouiParsed = parseCliArgs(<String>['oui', ...parts.sublist(1)]);
+        if (ouiParsed.error != null) {
+          ctx.err.writeln(ouiParsed.error);
+        } else {
+          await _runOuiCommand(
+            ouiParsed,
+            outSink: ctx.out,
+            errSink: ctx.err,
+            useAnsi: ctx.ansi && !ouiParsed.noColor,
+          );
+        }
+      } else if (cmd == 'wol') {
+        final wolParsed = parseCliArgs(<String>['wol', ...parts.sublist(1)]);
+        if (wolParsed.error != null) {
+          ctx.err.writeln(wolParsed.error);
+        } else {
+          await _runWolCommand(
+            wolParsed,
+            outSink: ctx.out,
+            errSink: ctx.err,
+            useAnsi: ctx.ansi && !wolParsed.noColor,
+          );
+        }
+      } else if (cmd == 'h' || cmd == 'help' || cmd == '?') {
+        ctx.out.write(_cliUsage);
       } else {
-        await _exportReport(
-          ctx,
-          venueOverride: exportParsed.venue,
-          outDirOverride: exportParsed.outDir,
-          currentOnly: exportParsed.currentOnly,
-        );
+        ctx.out.writeln('  ${ctx.amber('!')} Unknown command "$trimmed". Type 1–6, d, p, oui <mac>, wol <mac>, or q.');
       }
-    } else if (cmd == '6' || cmd == 'bridge' || cmd == '--bridge') {
-      final bridgeArgs = <String>[
-        if (ctx.configDirOverride != null) ...<String>['--config-dir', ctx.configDirOverride!],
-      ];
-      await runBridgeCli(bridgeArgs, out: ctx.out, err: ctx.err);
-    } else if (cmd == 'd' || cmd == 'diff') {
-      await _runDiffCommand(ctx, saveBaseline: !parts.contains('--no-save'));
-    } else if (cmd == 'p' || cmd == 'profile') {
-      final sub = parts.length > 1 ? parts.sublist(1) : const <String>['list'];
-      final resCode = await _runProfileCommand(
-        CliParsedArgs(command: 'profile', positionals: sub, configDir: ctx.configDirOverride),
-        outSink: ctx.out,
-        errSink: ctx.err,
-        useAnsi: ctx.ansi,
-      );
-      if (resCode == 0 && sub.isNotEmpty && (sub.first.toLowerCase() == 'clear' || sub.first.toLowerCase() == 'reset')) {
-        ctx.siteSubnetsByCidr.clear();
-        ctx.profileLoadCorrupted = false;
-      }
-    } else if (cmd == 'oui') {
-      await _runOuiCommand(
-        CliParsedArgs(command: 'oui', positionals: parts.sublist(1)),
-        outSink: ctx.out,
-        errSink: ctx.err,
-        useAnsi: ctx.ansi,
-      );
-    } else if (cmd == 'wol') {
-      final wolParsed = parseCliArgs(parts);
-      if (wolParsed.error != null) {
-        ctx.err.writeln(wolParsed.error);
-      } else {
-        await _runWolCommand(
-          wolParsed,
-          outSink: ctx.out,
-          errSink: ctx.err,
-          useAnsi: ctx.ansi,
-        );
-      }
-    } else if (cmd == 'h' || cmd == 'help' || cmd == '?') {
-      ctx.out.write(_cliUsage);
-    } else {
-      ctx.out.writeln('  ${ctx.amber('!')} Unknown command "$trimmed". Type 1–6, d, p, oui <mac>, wol <mac>, or q.');
+    } on BridgeSecurityException catch (e) {
+      ctx.err.writeln('Security error: ${e.message}');
+    } catch (e) {
+      ctx.err.writeln('Error: $e');
     }
   }
 }

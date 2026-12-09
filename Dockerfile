@@ -24,14 +24,13 @@ LABEL org.opencontainers.image.licenses="GPL-3.0-only"
 LABEL io.modelcontextprotocol.server.name="io.github.affinity-ops/lankinetix-cli"
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates iproute2 \
+    && apt-get install -y --no-install-recommends ca-certificates iproute2 iputils-ping openssl \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --create-home --shell /usr/sbin/nologin lankinetix
 
 WORKDIR /app
 COPY --from=build /out/lankinetix /app/lankinetix
 COPY --from=build /src/assets/oui_vendors.bin.gz /app/assets/oui_vendors.bin.gz
-COPY --from=build /src/assets/tcp_services.bin.gz /app/assets/tcp_services.bin.gz
 
 RUN chmod 0755 /app/lankinetix \
     && chown -R lankinetix:lankinetix /app

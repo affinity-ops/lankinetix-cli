@@ -71,14 +71,74 @@ Future<void> _chmod(String mode, String path) async {
   }
 }
 
-/// Refuses symbolic links at [path] (stripping trailing slashes) so a local attacker
-/// cannot redirect reads/writes.
-Future<void> _refuseSymlink(String path, {required String kind}) async {
-  final clean = _stripTrailingSeparators(path);
-  if (await FileSystemEntity.isLink(clean)) {
-    throw BridgeSecurityException('Refusing symlinked $kind: $clean');
+/// Refuses symbolic links at [path] AND every ancestor directory leading to it.
+///
+/// On macOS, OS-managed top-level root aliases (`/var` -> `/private/var`,
+/// `/tmp` -> `/private/tmp`, `/etc` -> `/private/etc`) are skipped so
+/// `Directory.systemTemp` (`/var/folders/...`) and `/tmp/...` work safely while
+/// any user-created symlinked ancestor (e.g. `/tmp/lk_sym_parent/sub`) is refused.
+Future<void> refuseSymlinkPathAndAncestors(String path, String label) async {
+  final clean = _stripTrailingSeparators(path.trim());
+  if (clean.isEmpty) return;
+
+  final isWindows = Platform.isWindows;
+  final sep = Platform.pathSeparator;
+  final String abs;
+  if (isWindows) {
+    abs = RegExp(r'^[A-Za-z]:[/\\]|^\\\\').hasMatch(clean)
+        ? clean
+        : _stripTrailingSeparators('${Directory.current.path}$sep$clean');
+  } else {
+    abs = clean.startsWith('/')
+        ? clean
+        : _stripTrailingSeparators('${Directory.current.path}$sep$clean');
+  }
+
+  final normalized = isWindows ? abs.replaceAll('/', '\\') : abs.replaceAll('\\', '/');
+  final parts = normalized.split(sep).where((p) => p.isNotEmpty).toList();
+  if (parts.isEmpty) return;
+
+  String prefix;
+  int startIdx;
+  if (isWindows) {
+    if (normalized.startsWith(r'\\')) {
+      if (parts.length < 2) return;
+      prefix = '\\\\${parts[0]}\\${parts[1]}';
+      startIdx = 2;
+    } else {
+      prefix = '${parts[0]}\\';
+      startIdx = 1;
+    }
+  } else {
+    prefix = '';
+    startIdx = 0;
+  }
+
+  const macOsSystemRootAliases = <String>{'/var', '/tmp', '/etc'};
+
+  for (int i = startIdx; i < parts.length; i++) {
+    final segment = parts[i];
+    prefix = isWindows
+        ? (prefix.endsWith('\\') ? '$prefix$segment' : '$prefix\\$segment')
+        : '$prefix/$segment';
+    if (Platform.isMacOS && macOsSystemRootAliases.contains(prefix)) {
+      continue;
+    }
+    if (await FileSystemEntity.isLink(prefix) || Link(prefix).existsSync()) {
+      final isLeaf = i == parts.length - 1;
+      throw BridgeSecurityException(
+        isLeaf
+            ? 'Refusing symlinked $label: $prefix'
+            : 'Refusing symlinked $label ancestor: $prefix (target: $clean)',
+      );
+    }
   }
 }
+
+/// Refuses symbolic links at [path] and all ancestor directories so a local attacker
+/// cannot redirect reads/writes.
+Future<void> _refuseSymlink(String path, {required String kind}) =>
+    refuseSymlinkPathAndAncestors(path, kind);
 
 /// Creates [dir] (recursively) and restricts it to 0700 on POSIX.
 Future<void> ensurePrivateDir(Directory dir) async {
@@ -244,6 +304,8 @@ Future<BridgeCertificate?> loadOrCreateCertificate(
         if (!ok) continue;
         final loaded = await _tryLoad(tmpCert, tmpKey);
         if (loaded == null) continue;
+        await refuseSymlinkPathAndAncestors(keyFile.path, 'TLS private key file');
+        await refuseSymlinkPathAndAncestors(certFile.path, 'TLS certificate file');
         await tmpKey.rename(keyFile.path);
         await tmpCert.rename(certFile.path);
         log?.call('Generated self-signed TLS certificate (${k[1].startsWith('ec') ? 'EC P-256' : 'RSA-2048'}'

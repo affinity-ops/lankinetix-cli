@@ -139,7 +139,11 @@ Future<String?> runTool(
 
 /// Detects the active wireless interface name on Linux/macOS (avoiding running `iw` or
 /// `tcpdump -I` against a wired Ethernet NIC on dual-homed workstations).
-Future<String> detectWirelessInterface() async {
+/// Detects the host's 802.11 wireless interface name (`en0`, `wlan0`, `wlp3s0`, etc.).
+///
+/// When [allowWiredFallback] is false (default), returns `''` on wired/headless hosts
+/// instead of falling back to wired `eth0`/`en0`.
+Future<String> detectWirelessInterface({bool allowWiredFallback = false}) async {
   if (Platform.isLinux) {
     final iwDev = await runTool('iw', ['dev'], timeout: const Duration(seconds: 3)) ??
         await runTool('/usr/sbin/iw', ['dev'], timeout: const Duration(seconds: 3)) ??
@@ -173,6 +177,7 @@ Future<String> detectWirelessInterface() async {
       if (isSafeNetworkInterfaceName(name)) return name;
     }
   }
+  if (!allowWiredFallback) return '';
   final lan = await detectLanInterface();
   final candidate = lan?.name.trim() ?? '';
   if (isSafeNetworkInterfaceName(candidate)) return candidate;
@@ -212,7 +217,7 @@ class SystemIpv6NeighborReader implements Ipv6NeighborReader {
   Future<List<Ipv6NeighborEntry>> read() async {
     if (Platform.isMacOS) {
       final out = await runTool('/usr/sbin/ndp', ['-an']) ?? await runTool('ndp', ['-an']);
-      return out == null ? const [] : parseMacosNdp(out);
+      return out == null ? const [] : parseMacosNdp(out, excludePermanent: true);
     }
     if (Platform.isLinux) {
       final out = await runTool('ip', ['-6', 'neigh', 'show']);
@@ -274,6 +279,11 @@ class SystemWifiScanner implements WifiScanner {
       final out = await runTool('/usr/sbin/system_profiler', ['SPAirPortDataType', '-json'],
           timeout: const Duration(seconds: 25));
       if (out == null) return WifiScanResult.unsupported('system_profiler unavailable or timed out');
+      if (!systemProfilerHasWifiInterface(out)) {
+        return WifiScanResult.unsupported(
+          'No active macOS Wi-Fi interface reported by system_profiler (Wi-Fi off, headless Mac, or sandboxed).',
+        );
+      }
       return WifiScanResult(supported: true, source: 'system_profiler', networks: parseSystemProfilerWifi(out));
     }
     if (Platform.isLinux) {
@@ -290,6 +300,11 @@ class SystemWifiScanner implements WifiScanner {
       }
       // Fallback for Linux / Raspberry Pi OS systems using `iw` without NetworkManager
       final iface = await detectWirelessInterface();
+      if (iface.isEmpty) {
+        return WifiScanResult.unsupported(
+          'No wireless (802.11) interface found and nmcli Wi-Fi scan returned no results.',
+        );
+      }
       final iwScan = await runTool('iw', ['dev', iface, 'scan'], timeout: const Duration(seconds: 12)) ??
           await runTool('/usr/sbin/iw', ['dev', iface, 'scan'], timeout: const Duration(seconds: 12)) ??
           await runTool('/sbin/iw', ['dev', iface, 'scan'], timeout: const Duration(seconds: 12));
@@ -329,7 +344,20 @@ class SystemWifiScanner implements WifiScanner {
     if (Platform.isWindows) {
       final out = await runTool('netsh', ['wlan', 'show', 'networks', 'mode=bssid'], timeout: const Duration(seconds: 15));
       if (out == null) return WifiScanResult.unsupported('netsh wlan unavailable (no WLAN service/adapter)');
-      return WifiScanResult(supported: true, source: 'netsh', networks: parseNetshWlanNetworks(out));
+      final outLower = out.toLowerCase();
+      final nets = parseNetshWlanNetworks(out);
+      if (nets.isEmpty &&
+          (outLower.contains('there is no wireless interface') ||
+              outLower.contains('wlansvc') ||
+              outLower.contains('wireless autoconfig') ||
+              outLower.contains('drahtlosnetzwerkschnittstelle') ||
+              outLower.contains('interface sans fil') ||
+              outLower.contains('interfaz inal'))) {
+        return WifiScanResult.unsupported('No wireless interface or WLAN AutoConfig service active on Windows host');
+      }
+      final ifaceOut = await runTool('netsh', ['wlan', 'show', 'interfaces'], timeout: const Duration(seconds: 4));
+      final enrichedNets = ifaceOut != null ? markConnectedNetshNetworks(nets, ifaceOut) : nets;
+      return WifiScanResult(supported: true, source: 'netsh', networks: enrichedNets);
     }
     return WifiScanResult.unsupported('Unsupported platform: ${Platform.operatingSystem}');
   }
@@ -407,6 +435,11 @@ class SystemAirspaceClientScanner implements AirspaceClientScanner {
     }
 
     final iface = await detectWirelessInterface();
+    if (iface.isEmpty) {
+      return AirspaceScanResult.unsupported(
+        'No wireless (802.11) interface detected on host (refusing to run monitor capture on wired Ethernet).',
+      );
+    }
 
     final execCandidates = Platform.isMacOS
         ? const <String>['/usr/sbin/tcpdump', 'tcpdump']
@@ -492,9 +525,12 @@ class SystemAirspaceClientScanner implements AirspaceClientScanner {
     final isNormalStop = exitCode == 0 || exitCode == -2 || exitCode == 130;
 
     if (stdoutText.trim().isEmpty && (hasBpfPermissionError || !isNormalStop)) {
+      final permHint = Platform.isMacOS
+          ? '802.11 monitor capture requires BPF read access (run bridge with sudo or chmod g+r /dev/bpf*).'
+          : '802.11 monitor capture requires CAP_NET_RAW/CAP_NET_ADMIN and a monitor-capable Wi-Fi driver (run with sudo or grant cap_net_raw,cap_net_admin=eip to tcpdump).';
       return AirspaceScanResult.unsupported(
         hasBpfPermissionError
-            ? '802.11 monitor capture requires BPF read access (run bridge with sudo or chmod g+r /dev/bpf*).'
+            ? permHint
             : '802.11 monitor capture failed on $iface (exit $exitCode).',
         interfaceName: iface,
       );
@@ -685,6 +721,35 @@ class _AsyncSemaphore {
   }
 }
 
+/// Outcome of an unprivileged UDP `/24` ARP-cache warm-up sweep.
+class ArpWakeResult {
+  final bool attempted;
+  final bool succeeded;
+  final bool throttled;
+  final int packetsSent;
+  final int sendFailures;
+  final bool permissionDenied;
+  final String? warning;
+
+  const ArpWakeResult({
+    required this.attempted,
+    required this.succeeded,
+    this.throttled = false,
+    this.packetsSent = 0,
+    this.sendFailures = 0,
+    this.permissionDenied = false,
+    this.warning,
+  });
+
+  const ArpWakeResult.skipped({this.throttled = false})
+      : attempted = false,
+        succeeded = true,
+        packetsSent = 0,
+        sendFailures = 0,
+        permissionDenied = false,
+        warning = null;
+}
+
 /// Multi-layer L4/L7 LAN host enricher for the Desktop Bridge.
 ///
 /// Strictly avoids quarantined printer/ECR ports (`8080, 8081, 9100, 9101, 9102`)
@@ -709,6 +774,28 @@ class BridgeHostEnricher {
 
   static bool isSensitivePrinterOrPosLabel(String text) => SafeModeCatalog.isSensitiveBridgeLabel(text);
 
+  static bool _isLocalNetworkBlockedError(SocketException e) {
+    final code = e.osError?.errorCode;
+    // EPERM (1), EACCES (13), ENETUNREACH (51 macOS/BSD, 101 Linux),
+    // EHOSTUNREACH (65 macOS/BSD — macOS Local Network privacy blocks UDP sendto with errno 65, 113 Linux),
+    // WSAEACCES (10013 Windows).
+    if (code != null && const <int>{1, 13, 51, 65, 101, 113, 10013}.contains(code)) {
+      return true;
+    }
+    final msg = '${e.message} ${e.osError?.message ?? ''}'.toLowerCase();
+    return msg.contains('operation not permitted') ||
+        msg.contains('permission denied') ||
+        msg.contains('no route to host');
+  }
+
+  static String _formatSocketError(SocketException e) {
+    final os = e.osError;
+    if (os != null && os.message.isNotEmpty) {
+      return '${os.message} (errno ${os.errorCode})';
+    }
+    return e.message;
+  }
+
   final Map<String, ({String dhcpName, String linkType})> _routerDhcpByMac = {};
   final Map<String, ({String dhcpName, String linkType, String mac})> _routerDhcpByIp = {};
   DateTime _lastGatewayScrape = DateTime.fromMillisecondsSinceEpoch(0);
@@ -717,27 +804,101 @@ class BridgeHostEnricher {
   String _lastScrapedGatewayIp = '';
 
   /// Sends a 1-byte UDP datagram to port 33434 across `.1`–`.254` on [subnetPrefix]
-  /// so the OS kernel resolves ARP entries for every active host on the /24 LAN.
-  Future<void> wakeSubnetArpCache(String subnetPrefix) async {
-    if (subnetPrefix.isEmpty || subnetPrefix.startsWith('127.')) return;
+  /// (excluding the host's own local IPv4 addresses) so the OS kernel resolves ARP
+  /// entries for every active host on the /24 LAN.
+  ///
+  /// Returns an [ArpWakeResult] indicating whether the sweep transmitted packets or
+  /// was blocked (e.g. macOS Local Network privacy returning `EPERM` / `EHOSTUNREACH`).
+  Future<ArpWakeResult> wakeSubnetArpCache(
+    String subnetPrefix, {
+    Set<String> excludeIps = const {},
+  }) async {
+    if (subnetPrefix.isEmpty || subnetPrefix.startsWith('127.')) {
+      return const ArpWakeResult.skipped();
+    }
     if (_lastSweptPrefix == subnetPrefix &&
         DateTime.now().difference(_lastArpWakeSweep) < const Duration(seconds: 25)) {
-      return;
+      return const ArpWakeResult.skipped(throttled: true);
     }
-    _lastSweptPrefix = subnetPrefix;
-    _lastArpWakeSweep = DateTime.now();
+    final excluded = excludeIps.isNotEmpty ? excludeIps : await localIpv4Addresses();
     RawDatagramSocket? sock;
+    int packetsSent = 0;
+    int sendFailures = 0;
+    int permissionDeniedErrors = 0;
+    String? firstError;
     try {
       sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
       const payload = <int>[0x00];
       for (int i = 1; i <= 254; i++) {
-        sock.send(payload, InternetAddress('$subnetPrefix.$i'), 33434);
+        final targetIp = '$subnetPrefix.$i';
+        if (excluded.contains(targetIp)) continue;
+        try {
+          final written = sock.send(payload, InternetAddress(targetIp), 33434);
+          if (written > 0) {
+            packetsSent++;
+          } else {
+            sendFailures++;
+          }
+        } on SocketException catch (e) {
+          sendFailures++;
+          firstError ??= _formatSocketError(e);
+          if (_isLocalNetworkBlockedError(e)) {
+            permissionDeniedErrors++;
+          }
+          if ((packetsSent == 0 && (permissionDeniedErrors >= 16 || sendFailures >= 32)) ||
+              (permissionDeniedErrors >= 16 && packetsSent < 5)) {
+            break;
+          }
+        }
         if (i % 32 == 0) {
           await Future<void>.delayed(const Duration(milliseconds: 12));
         }
       }
-      await Future<void>.delayed(const Duration(milliseconds: 450));
-    } catch (_) {
+      final blockedByPermission = permissionDeniedErrors >= 16 && packetsSent < 5;
+      if (packetsSent > 0 && !blockedByPermission) {
+        _lastSweptPrefix = subnetPrefix;
+        _lastArpWakeSweep = DateTime.now();
+        await Future<void>.delayed(const Duration(milliseconds: 450));
+        return ArpWakeResult(
+          attempted: true,
+          succeeded: true,
+          packetsSent: packetsSent,
+          sendFailures: sendFailures,
+        );
+      }
+      final isPerm = permissionDeniedErrors > 0 || blockedByPermission;
+      final detail = firstError ?? '0 UDP datagrams transmitted';
+      final warning = (isPerm && Platform.isMacOS)
+          ? 'ARP warm-up UDP sweep was blocked ($detail). On macOS, enable System Settings -> Privacy & Security -> Local Network for your MCP host app (e.g. Claude Desktop, Cursor, Antigravity) or terminal, then re-run.'
+          : 'ARP warm-up UDP sweep failed ($detail); results reflect only pre-existing kernel ARP cache entries.';
+      return ArpWakeResult(
+        attempted: true,
+        succeeded: false,
+        packetsSent: packetsSent,
+        sendFailures: sendFailures,
+        permissionDenied: isPerm,
+        warning: warning,
+      );
+    } on SocketException catch (e) {
+      final isPerm = _isLocalNetworkBlockedError(e);
+      final detail = _formatSocketError(e);
+      final warning = (isPerm && Platform.isMacOS)
+          ? 'ARP warm-up UDP sweep was blocked ($detail). On macOS, enable System Settings -> Privacy & Security -> Local Network for your MCP host app (e.g. Claude Desktop, Cursor, Antigravity) or terminal, then re-run.'
+          : 'ARP warm-up UDP sweep failed ($detail); results reflect only pre-existing kernel ARP cache entries.';
+      return ArpWakeResult(
+        attempted: true,
+        succeeded: false,
+        sendFailures: sendFailures + 1,
+        permissionDenied: isPerm,
+        warning: warning,
+      );
+    } catch (e) {
+      return ArpWakeResult(
+        attempted: true,
+        succeeded: false,
+        sendFailures: sendFailures + 1,
+        warning: 'ARP warm-up UDP sweep failed ($e); results reflect only pre-existing kernel ARP cache entries.',
+      );
     } finally {
       sock?.close();
     }
@@ -1618,10 +1779,7 @@ class BridgeHostEnricher {
         out = await runTool('ping', ['-n', '1', '-w', '800', ip], timeout: const Duration(milliseconds: 950));
       }
       if (out != null && out.isNotEmpty) {
-        final m = RegExp(r'time[=<]([\d.]+)\s*ms', caseSensitive: false).firstMatch(out);
-        if (m != null) {
-          return double.tryParse(m.group(1) ?? '') ?? 0;
-        }
+        return parsePingRttMs(out);
       }
     } catch (_) {}
     return 0;

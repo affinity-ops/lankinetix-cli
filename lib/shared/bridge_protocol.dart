@@ -137,9 +137,13 @@ class BridgeProtocol {
     required String path,
     required int timestampMs,
     required String nonce,
-    required List<int> bodyBytes,
+    List<int> bodyBytes = const [],
+    String? bodySha256Hex,
   }) {
-    return '${method.toUpperCase()}|$path|$timestampMs|${nonce.toUpperCase()}|${sha256HexOfBytes(bodyBytes)}';
+    final digest = (bodySha256Hex != null && bodySha256Hex.isNotEmpty)
+        ? bodySha256Hex.toUpperCase()
+        : sha256HexOfBytes(bodyBytes);
+    return '${method.toUpperCase()}|$path|$timestampMs|${nonce.toUpperCase()}|$digest';
   }
 
   /// Builds the three authentication headers for an outgoing bridge request.
@@ -251,6 +255,7 @@ class BridgeNonceReplayGuard {
     required String path,
     required String? Function(String name) headerLookup,
     List<int> bodyBytes = const [],
+    String? bodySha256Hex,
     int? nowMs,
   }) {
     if (!BridgeProtocol.isValidToken(token)) return BridgeAuthResult.badSignature;
@@ -278,6 +283,7 @@ class BridgeNonceReplayGuard {
       timestampMs: ts,
       nonce: nonce,
       bodyBytes: bodyBytes,
+      bodySha256Hex: bodySha256Hex,
     );
     final expected = BridgeProtocol.hmacSha256Hex(BridgeProtocol.normalizeToken(token), canonical);
     if (!BridgeProtocol.constantTimeEquals(sig, expected)) return BridgeAuthResult.badSignature;
@@ -391,8 +397,11 @@ class BridgePairingParseResult {
   }) {
     final ipT = ip.trim();
     if (!Ipv4.isValid(ipT)) return const BridgePairingParseResult._(null, 'Bridge IP is not a valid IPv4 address.');
-    if (!(Ipv4.isRfc1918(ipT) || Ipv4.isLinkLocal(ipT))) {
-      return const BridgePairingParseResult._(null, 'Bridge IP must be a private LAN address (RFC 1918 / link-local).');
+    if (!Ipv4.isLanAddress(ipT)) {
+      return const BridgePairingParseResult._(
+        null,
+        'Bridge IP must be a private LAN or loopback address (RFC 1918 / link-local / 127.0.0.0/8).',
+      );
     }
     final port = int.tryParse(portRaw.trim());
     if (port == null || port < 1 || port > 65535) {

@@ -90,7 +90,7 @@ class QuarantineStore {
   Future<void> load() async {
     _entries.clear();
     try {
-      if (await FileSystemEntity.isLink(file.path)) return;
+      await refuseSymlinkPathAndAncestors(file.path, 'quarantine file');
       if (!await file.exists()) return;
       final len = await file.length();
       if (len <= 0 || len > 1024 * 1024) return;
@@ -160,16 +160,30 @@ class QuarantineStore {
   }
 
   /// Removes the entry for [ip]. Returns true if one existed.
+  /// Avoids writing to disk when nothing was removed or expired, and rolls back
+  /// both removed and pruned entries if persistence fails.
   Future<bool> remove(String ip) async {
     final previous = _entries.remove(ip);
     final removed = previous != null;
-    _prune();
+    final now = _now();
+    final expired = <String, QuarantineEntry>{};
+    _entries.removeWhere((k, e) {
+      if (e.isExpired(now)) {
+        expired[k] = e;
+        return true;
+      }
+      return false;
+    });
+    if (!removed && expired.isEmpty) {
+      return false;
+    }
     try {
       await _persist();
     } catch (_) {
       if (previous != null) {
         _entries[ip] = previous;
       }
+      _entries.addAll(expired);
       rethrow;
     }
     return removed;

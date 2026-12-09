@@ -173,15 +173,15 @@ class OuiVendorLookup {
     }
   }
 
-  /// Resolves the bundled OUI database across CWD and the compiled executable's
-  /// directory (so standalone binaries work from any working directory).
+  /// Resolves the bundled OUI database from the compiled executable's directory first
+  /// (preventing untrusted CWD hijacking), falling back to CWD for `dart run`/`dart test`.
   static Future<OuiVendorLookup> loadDefault() async {
     final sep = Platform.pathSeparator;
     final exeDir = File(Platform.resolvedExecutable).parent;
     final roots = <Directory>[
-      Directory.current,
       exeDir,
       exeDir.parent,
+      Directory.current,
     ];
     const relCandidates = <String>[
       'assets/oui.json',

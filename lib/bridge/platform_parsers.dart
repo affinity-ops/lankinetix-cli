@@ -252,12 +252,21 @@ GatewayInfo parseProcNetRoute(String output) {
 /// Windows `route print -4 0.0.0.0`:
 /// `          0.0.0.0          0.0.0.0      192.168.1.1     192.168.1.10     25`
 /// The interface column is the local interface IPv4 address. Lowest metric wins;
-/// `On-link` routes are ignored.
+/// `On-link` routes and `Persistent Routes:` entries are ignored.
 GatewayInfo parseWindowsRoutePrint(String output) {
   final re = RegExp(r'^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d{1,3}(?:\.\d{1,3}){3})\s+(\d+)');
   GatewayInfo best = GatewayInfo.none;
   int bestMetric = 1 << 30;
   for (final raw in const LineSplitter().convert(output)) {
+    final lower = raw.trim().toLowerCase();
+    if (lower.startsWith('persistent routes') ||
+        lower.startsWith('ständige routen') ||
+        lower.startsWith('itinéraires persistants') ||
+        lower.startsWith('rutas persistentes') ||
+        lower.startsWith('rotas persistentes') ||
+        lower.startsWith('route permanenti')) {
+      break;
+    }
     final m = re.firstMatch(raw);
     if (m == null || !Ipv4.isValid(m.group(1)!)) continue;
     final metric = int.tryParse(m.group(3)!) ?? 0;
@@ -267,6 +276,28 @@ GatewayInfo parseWindowsRoutePrint(String output) {
     }
   }
   return best;
+}
+
+/// Parses ICMP ping RTT (ms) across macOS, Linux, and English/non-English Windows locales
+/// (`time=`, `Zeit=`, `temps=`, `tiempo=`, `tempo=`, `czas=`, `tijd=`, `時間=`, etc.).
+double parsePingRttMs(String output) {
+  final localizedRe = RegExp(
+    r'(?:time|zeit|temps|tiempo|tempo|czas|tijd|tid|aika|время|時間|时间|시간)\s*[=<]\s*([\d]+(?:[.,]\d+)?)\s*ms',
+    caseSensitive: false,
+  );
+  final m = localizedRe.firstMatch(output);
+  if (m != null) {
+    return double.tryParse(m.group(1)!.replaceAll(',', '.')) ?? 0;
+  }
+  // Fallback for other localized Windows reply lines containing `=3ms` / `<1ms` alongside TTL.
+  for (final line in const LineSplitter().convert(output)) {
+    if (!line.toLowerCase().contains('ttl')) continue;
+    final fm = RegExp(r'[=<]\s*([\d]+(?:[.,]\d+)?)\s*ms\b', caseSensitive: false).firstMatch(line);
+    if (fm != null) {
+      return double.tryParse(fm.group(1)!.replaceAll(',', '.')) ?? 0;
+    }
+  }
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -375,7 +406,7 @@ List<WifiNetwork> parseNmcliWifi(String output) {
   return out;
 }
 
-/// Linux `iw dev <iface> scan` (or `iw dev <iface> link`) BSS parser.
+/// Linux `iw dev <iface> scan` BSS parser.
 /// Fallback for minimal Linux / Raspberry Pi OS systems without NetworkManager (`nmcli`).
 List<WifiNetwork> parseLinuxIwScan(String output) {
   final out = <WifiNetwork>[];
@@ -389,6 +420,7 @@ List<WifiNetwork> parseLinuxIwScan(String output) {
   String security = '';
   bool hasPrivacy = false;
   bool isConnected = false;
+  bool inRsnSection = false;
 
   void flush() {
     if (bssid == null) return;
@@ -419,6 +451,7 @@ List<WifiNetwork> parseLinuxIwScan(String output) {
     security = '';
     hasPrivacy = false;
     isConnected = false;
+    inRsnSection = false;
   }
 
   for (final raw in const LineSplitter().convert(output)) {
@@ -433,6 +466,9 @@ List<WifiNetwork> parseLinuxIwScan(String output) {
       continue;
     }
     if (bssid == null) continue;
+    if (!trimmed.startsWith('*')) {
+      inRsnSection = false;
+    }
     if (trimmed.startsWith('SSID:')) {
       ssid = trimmed.substring(5).trim();
     } else if (trimmed.startsWith('freq:')) {
@@ -451,11 +487,17 @@ List<WifiNetwork> parseLinuxIwScan(String output) {
     } else if (trimmed.startsWith('capability:') && trimmed.contains('Privacy')) {
       hasPrivacy = true;
     } else if (trimmed.startsWith('RSN:')) {
-      security = security.contains('WPA3') ? security : 'WPA2';
+      inRsnSection = true;
+      if (security.isEmpty) security = 'WPA2';
     } else if (trimmed.startsWith('WPA:')) {
       if (security.isEmpty) security = 'WPA';
-    } else if (trimmed.contains('SAE')) {
-      security = 'WPA3';
+    } else if (inRsnSection && trimmed.startsWith('* Authentication suites:')) {
+      final suites = trimmed.substring('* Authentication suites:'.length);
+      if (RegExp(r'\bSAE\b').hasMatch(suites)) {
+        security = 'WPA3';
+      } else if (RegExp(r'\bOWE\b').hasMatch(suites)) {
+        security = 'OWE';
+      }
     }
   }
   flush();
@@ -526,7 +568,7 @@ List<WifiNetwork> parseNetshWlanNetworks(String output) {
         keyLower.contains('autent') ||
         (auth.isEmpty &&
             bssid == null &&
-            RegExp(r'\b(WPA[23]?|Open|Offen|Ouvert|Abierta|Aperta|WEP|OWE|802\.1x)\b', caseSensitive: false)
+            RegExp(r'\b(WPA[23]?|Open|Offen|Ouvert|Abierta|Aperta|Aberta|WEP|OWE|802\.1x)\b', caseSensitive: false)
                 .hasMatch(value))) {
       final cleanedAuth = BridgeProtocol.sanitizeText(value, maxLength: 48);
       final authLow = cleanedAuth.toLowerCase();
@@ -534,7 +576,8 @@ List<WifiNetwork> parseNetshWlanNetworks(String output) {
               authLow == 'offen' ||
               authLow == 'ouvert' ||
               authLow == 'abierta' ||
-              authLow == 'aperta')
+              authLow == 'aperta' ||
+              authLow == 'aberta')
           ? 'OPEN'
           : cleanedAuth;
     } else if (key == 'Signal' ||
@@ -547,7 +590,14 @@ List<WifiNetwork> parseNetshWlanNetworks(String output) {
         keyLower.contains('kanal') ||
         keyLower.contains('canal') ||
         keyLower.contains('canale') ||
-        (bssid != null && channel == null && intValRe.hasMatch(value))) {
+        (bssid != null &&
+            channel == null &&
+            intValRe.hasMatch(value) &&
+            !keyLower.contains('station') &&
+            !keyLower.contains('util') &&
+            !keyLower.contains('count') &&
+            !keyLower.contains('capacity') &&
+            !keyLower.contains('admission'))) {
       final parsedCh = int.tryParse(value);
       if (parsedCh != null && parsedCh >= 1 && parsedCh <= 233) {
         channel = parsedCh;
@@ -560,6 +610,48 @@ List<WifiNetwork> parseNetshWlanNetworks(String output) {
   }
   flush();
   return out;
+}
+
+/// Applies the active connection from `netsh wlan show interfaces` onto parsed
+/// `netsh wlan show networks mode=bssid` rows so the active BSSID/SSID carries `isConnected: true`.
+List<WifiNetwork> markConnectedNetshNetworks(List<WifiNetwork> networks, String interfaceOutput) {
+  final active = parseWindowsNetshInterface(interfaceOutput);
+  if (!active.connected || networks.isEmpty) return networks;
+  final activeBssid = Ipv4.normalizeMac(active.bssid);
+  final hasBssidMatch =
+      activeBssid.isNotEmpty && networks.any((n) => Ipv4.normalizeMac(n.bssid) == activeBssid);
+
+  bool markedFallbackSsid = false;
+  return <WifiNetwork>[
+    for (final n in networks)
+      () {
+        final normBssid = Ipv4.normalizeMac(n.bssid);
+        bool connected = false;
+        if (hasBssidMatch) {
+          connected = normBssid == activeBssid;
+        } else if (!markedFallbackSsid &&
+            active.ssid.isNotEmpty &&
+            n.ssid == active.ssid &&
+            (active.channel <= 0 || n.channel == null || n.channel == active.channel)) {
+          connected = true;
+          markedFallbackSsid = true;
+        }
+        if (connected == n.isConnected) return n;
+        return WifiNetwork(
+          ssid: n.ssid,
+          bssid: n.bssid,
+          channel: n.channel,
+          frequencyMhz: n.frequencyMhz,
+          band: n.band,
+          channelWidthMhz: n.channelWidthMhz,
+          rssiDbm: n.rssiDbm,
+          noiseDbm: n.noiseDbm,
+          rssiEstimated: n.rssiEstimated,
+          security: n.security,
+          isConnected: connected,
+        );
+      }(),
+  ];
 }
 
 /// Parses `netsh wlan show interfaces` on Windows (English and localized) to extract
@@ -595,10 +687,10 @@ List<WifiNetwork> parseNetshWlanNetworks(String output) {
     final value = m.group(2)!.trim();
     if (value.isEmpty) continue;
 
-    // Multi-adapter Windows hosts list each adapter starting with Name/Nom/Nombre.
+    // Multi-adapter Windows hosts list each adapter starting with Name/Nom/Nombre/Nome.
     // Stop once we already captured a connected Wi-Fi adapter so a second idle adapter
     // cannot overwrite its telemetry.
-    if (keyLower == 'name' || keyLower == 'nom' || keyLower == 'nombre') {
+    if (keyLower == 'name' || keyLower == 'nom' || keyLower == 'nombre' || keyLower == 'nome') {
       if (inAdapterBlock && (ssid.isNotEmpty || bssid.isNotEmpty)) {
         break;
       }
@@ -629,7 +721,11 @@ List<WifiNetwork> parseNetshWlanNetworks(String output) {
         keyLower.contains('transmit rate') ||
         keyLower.contains('empfangsrate') ||
         keyLower.contains('\u00fcbertragungsrate') ||
-        keyLower.contains('vitesse')) {
+        keyLower.contains('vitesse') ||
+        keyLower.contains('velocidad') ||
+        keyLower.contains('velocit\u00e0') ||
+        keyLower.contains('velocita') ||
+        keyLower.contains('taxa')) {
       // Handle both dot-decimal ("866.7") and European comma-decimal ("866,7").
       final numMatch = RegExp(r'([0-9]+(?:[.,][0-9]+)?)').firstMatch(value);
       final rate = numMatch == null
@@ -710,28 +806,81 @@ List<WifiNetwork> parseNetshWlanNetworks(String output) {
 }
 
 /// Legacy macOS `airport -s` (removed in macOS 14.4+; feature-detected by the caller):
-/// `                    HomeNet aa:bb:cc:dd:ee:ff -52  36,+1   Y  GB WPA2(PSK/AES/AES)`
+/// - Classic: `HomeNet aa:bb:cc:dd:ee:ff -52  36,+1   Y  GB WPA2(PSK/AES/AES)`
+/// - macOS 13 redacted BSSID: `SKYGMBLB  -18 36 Y -- RSN(PSK/AES/AES)` / `Tapo_Cam  -79 6 Y -- NONE`
 List<WifiNetwork> parseAirportScan(String output) {
-  final re = RegExp(
-      r'^\s*(.*?)\s+([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})\s+(-?\d+)\s+(\d+)(?:,(\S+))?\s+(\S+)\s+(\S+)\s+(.*)$');
+  final reWithBssid = RegExp(
+    r'^\s*(.*?)\s+([0-9a-fA-F]{1,2}(?::[0-9a-fA-F]{1,2}){5})\s+(-\d+)\s+(\d+)(?:,(\S+))?\s+([YN]|--)\s+(\S+)\s+(.*)$',
+  );
+  final reWithoutBssid = RegExp(
+    r'^\s*(.*?)\s+(-\d+)\s+(\d+)(?:,(\S+))?\s+([YN]|--)\s+(\S+)\s+(.*)$',
+  );
   final out = <WifiNetwork>[];
   for (final raw in const LineSplitter().convert(output)) {
-    final m = re.firstMatch(raw);
-    if (m == null) continue;
-    final ch = int.tryParse(m.group(4)!);
+    String? rawSsid;
+    String rawBssid = '';
+    String? rawRssi;
+    String? rawCh;
+    String? rawSec;
+    final mWith = reWithBssid.firstMatch(raw);
+    if (mWith != null) {
+      rawSsid = mWith.group(1);
+      rawBssid = mWith.group(2)!;
+      rawRssi = mWith.group(3);
+      rawCh = mWith.group(4);
+      rawSec = mWith.group(8);
+    } else {
+      final mNo = reWithoutBssid.firstMatch(raw);
+      if (mNo == null) continue;
+      rawSsid = mNo.group(1);
+      rawRssi = mNo.group(2);
+      rawCh = mNo.group(3);
+      rawSec = mNo.group(7);
+    }
+    final ch = int.tryParse(rawCh ?? '');
     if (ch == null) continue;
     final freq = channelToFrequencyMhz(ch);
+    final secClean = BridgeProtocol.sanitizeText(rawSec, maxLength: 48);
+    final secUpper = secClean.toUpperCase();
+    final secNorm = (secUpper.isEmpty || secUpper == 'NONE') ? 'OPEN' : secClean;
     out.add(WifiNetwork(
-      ssid: BridgeProtocol.sanitizeText(m.group(1), maxLength: 64),
-      bssid: Ipv4.normalizeMac(m.group(2)!),
+      ssid: BridgeProtocol.sanitizeText(rawSsid, maxLength: 64),
+      bssid: rawBssid.isEmpty ? '' : Ipv4.normalizeMac(rawBssid),
       channel: ch,
       frequencyMhz: freq,
       band: bandForFrequency(freq),
-      rssiDbm: int.tryParse(m.group(3)!),
-      security: BridgeProtocol.sanitizeText(m.group(8), maxLength: 48),
+      rssiDbm: int.tryParse(rawRssi ?? ''),
+      security: secNorm,
     ));
   }
   return out;
+}
+
+/// Returns true when `system_profiler SPAirPortDataType -json` reports at least one
+/// active Wi-Fi interface (false on headless/Ethernet-only Macs, Wi-Fi powered off, or sandboxed runs).
+bool systemProfilerHasWifiInterface(String jsonText) {
+  Object? root;
+  try {
+    root = jsonDecode(jsonText);
+  } catch (_) {
+    return false;
+  }
+  if (root is! Map) return false;
+  final sp = root['SPAirPortDataType'];
+  if (sp is! List) return false;
+  for (final block in sp) {
+    if (block is! Map) continue;
+    final ifaces = block['spairport_airport_interfaces'];
+    if (ifaces is! List || ifaces.isEmpty) continue;
+    for (final iface in ifaces) {
+      if (iface is! Map) continue;
+      final status = (iface['spairport_status_information'] ?? '').toString().toLowerCase();
+      if (status != 'spairport_status_off') {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /// macOS `system_profiler SPAirPortDataType -json`.
@@ -765,7 +914,8 @@ List<WifiNetwork> parseSystemProfilerWifi(String jsonText) {
         .whereType<int>()
         .toList();
     final secRaw = (net['spairport_security_mode'] ?? '').toString();
-    final sec = secRaw.replaceAll('spairport_security_mode_', '').replaceAll('_', ' ').toUpperCase().trim();
+    final secStripped = secRaw.replaceAll('spairport_security_mode_', '').replaceAll('_', ' ').toUpperCase().trim();
+    final sec = (secStripped.isEmpty || secStripped == 'NONE') ? 'OPEN' : secStripped;
     final freq = ch == null ? null : channelToFrequencyMhz(ch, band: band);
     if (ssid.isEmpty && ch == null) return null;
     return WifiNetwork(
@@ -788,17 +938,32 @@ List<WifiNetwork> parseSystemProfilerWifi(String jsonText) {
     if (ifaces is! List) continue;
     for (final iface in ifaces) {
       if (iface is! Map) continue;
+      final connectedKeys = <String>{};
       final current = iface['spairport_current_network_information'];
       if (current is Map) {
         final n = parseNet(current, true);
-        if (n != null) out.add(n);
+        if (n != null) {
+          out.add(n);
+          connectedKeys.add('${n.ssid}|${n.channel ?? ''}|${n.band}|${n.bssid}');
+        }
       }
       final others = iface['spairport_airport_other_local_wireless_networks'];
       if (others is List) {
         for (final o in others) {
           if (o is! Map) continue;
           final n = parseNet(o, false);
-          if (n != null) out.add(n);
+          if (n == null) continue;
+          final exactKey = '${n.ssid}|${n.channel ?? ''}|${n.band}|${n.bssid}';
+          final isDuplicateConnected = connectedKeys.contains(exactKey) ||
+              (n.bssid.isEmpty &&
+                  out.any((existing) =>
+                      existing.isConnected &&
+                      existing.ssid == n.ssid &&
+                      existing.channel == n.channel &&
+                      existing.band == n.band));
+          if (!isDuplicateConnected) {
+            out.add(n);
+          }
         }
       }
     }
@@ -1192,15 +1357,27 @@ List<Ipv6NeighborEntry> _dedupeIpv6(Iterable<Ipv6NeighborEntry> entries) {
 }
 
 /// macOS / BSD `ndp -an`:
-/// `fe80::1%en0                         8c:9a:8f:12:cf:b7    en0 permanent R`
-/// Skips header rows and `(incomplete)` entries.
-List<Ipv6NeighborEntry> parseMacosNdp(String output) {
+/// `fe80::c2a3:6eff:fed1:b579%en1       c0:a3:6e:d1:b5:79    en1 20s       R  R`
+/// Skips header rows, `(incomplete)` entries, and Apple P2P/loopback virtual interfaces
+/// (`awdl*`, `llw*`, `utun*`, `lo0`). Pass [excludePermanent] = true on live macOS scans
+/// to drop the host's own local `permanent` interface addresses.
+List<Ipv6NeighborEntry> parseMacosNdp(String output, {bool excludePermanent = false}) {
   final out = <Ipv6NeighborEntry>[];
   for (final raw in const LineSplitter().convert(output)) {
     final line = raw.trim();
     if (line.isEmpty || line.contains('(incomplete)')) continue;
     final cols = line.split(RegExp(r'\s+'));
     if (cols.length < 3 || cols[0].toLowerCase() == 'neighbor') continue;
+    final ifaceLower = cols[2].toLowerCase();
+    if (ifaceLower.startsWith('awdl') ||
+        ifaceLower.startsWith('llw') ||
+        ifaceLower.startsWith('utun') ||
+        ifaceLower == 'lo0') {
+      continue;
+    }
+    if (excludePermanent && cols.length >= 4 && cols[3].toLowerCase() == 'permanent') {
+      continue;
+    }
     final e = _ipv6Entry(cols[0], cols[1], cols[2]);
     if (e != null) out.add(e);
   }

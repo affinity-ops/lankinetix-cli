@@ -60,6 +60,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import '../shared/bridge_protocol.dart';
 import '../shared/ipv4.dart';
 import 'bridge_credentials.dart';
@@ -238,6 +240,8 @@ class BridgeServer {
   final Map<String, BridgeHostEnrichment> _hostEnrichments = {};
   final Map<String, DateTime> _hostEnrichedAt = {};
   final Set<String> _enrichingIps = {};
+  final Set<String> _inflightLargeBodyIps = {};
+  ArpWakeResult _lastArpWake = const ArpWakeResult.skipped();
   Map<String, dynamic>? _snapshot;
   Future<void>? _snapshotInflight;
   GatewayInfo _gateway = GatewayInfo.none;
@@ -289,7 +293,13 @@ class BridgeServer {
     await _quarantine.load();
     await _survey.load();
     _localIps = {...await localIpv4Addresses(), if (config.advertisedIp.isNotEmpty) config.advertisedIp};
+    final initialWifi = _scanWifi();
     await _refreshSnapshot().timeout(const Duration(seconds: 15), onTimeout: () {});
+    await initialWifi.timeout(
+      const Duration(milliseconds: 250),
+      onTimeout: () => _wifi ?? WifiScanResult.unsupported('pending'),
+    );
+    _snapshot = _buildSnapshot();
 
     final http = config.certificate != null
         ? await HttpServer.bindSecure(config.bindAddress, config.httpPort, config.certificate!.toSecurityContext())
@@ -335,7 +345,6 @@ class BridgeServer {
       await _refreshSnapshot();
       _pushSnapshot();
     });
-    unawaited(_scanWifi());
   }
 
   Future<void> stop() async {
@@ -410,7 +419,10 @@ class BridgeServer {
           !config.bindAddress.isLoopback &&
           config.advertisedIp != '127.0.0.1';
       if (isLiveLan) {
-        await _enricher.wakeSubnetArpCache(Ipv4.slash24Prefix(config.advertisedIp));
+        _lastArpWake = await _enricher.wakeSubnetArpCache(
+          Ipv4.slash24Prefix(config.advertisedIp),
+          excludeIps: _localIps,
+        );
       }
       await _readNeighbors(arpTimeout: const Duration(seconds: 8));
       await _currentGateway();
@@ -480,6 +492,12 @@ class BridgeServer {
       'gatewayIp': _gateway.ip,
       'generatedAt': DateTime.now().toUtc().toIso8601String(),
       'hostCount': hosts.length,
+      'arpSweepSucceeded': _lastArpWake.succeeded,
+      'arpSweepWarning': _lastArpWake.warning,
+      'clientIsolationDetected': _lastArpWake.attempted &&
+          _lastArpWake.succeeded &&
+          hosts.length == 1 &&
+          hosts.first.ip == _gateway.ip,
       'hosts': [
         for (final h in hosts) _serializeHost(h, reconciled[h.ip]),
       ],
@@ -498,6 +516,7 @@ class BridgeServer {
           },
       ],
       'wifiSupported': _wifi?.supported ?? false,
+      'wifiScanPending': _wifi == null,
     };
   }
 
@@ -563,6 +582,10 @@ class BridgeServer {
         r = _wifi ?? WifiScanResult.unsupported('Wi-Fi scan failed');
       }
       _wifi = r;
+      if (!_stopping && _http != null) {
+        _snapshot = _buildSnapshot();
+        _pushSnapshot();
+      }
       return r;
     }()
         .whenComplete(() => _wifiInflight = null);
@@ -653,6 +676,46 @@ class BridgeServer {
     });
   }
 
+  /// Streams a POST body directly into a chunked SHA-256 hasher without buffering
+  /// the payload in RAM (prevents 2 MiB pre-auth memory amplification on `/api/throughput/upload`).
+  Future<(_BodyStatus, String, int)> _streamBodySha256(
+    HttpRequest req,
+    int expected, {
+    required int maxBytes,
+  }) async {
+    final done = Completer<(_BodyStatus, String, int)>();
+    int total = 0;
+    Digest? finalDigest;
+    final digestSink = _SingleDigestSink((d) => finalDigest = d);
+    final hashInput = sha256.startChunkedConversion(digestSink);
+    late final StreamSubscription<List<int>> sub;
+    sub = req.listen(
+      (chunk) {
+        if (total + chunk.length > expected || total + chunk.length > maxBytes) {
+          sub.cancel();
+          if (!done.isCompleted) done.complete((_BodyStatus.tooLarge, '', 0));
+        } else {
+          total += chunk.length;
+          hashInput.add(chunk);
+        }
+      },
+      onDone: () {
+        hashInput.close();
+        if (!done.isCompleted) {
+          done.complete((_BodyStatus.ok, (finalDigest?.toString() ?? '').toUpperCase(), total));
+        }
+      },
+      onError: (Object _) {
+        if (!done.isCompleted) done.complete((_BodyStatus.timeout, '', 0));
+      },
+      cancelOnError: true,
+    );
+    return done.future.timeout(config.requestReadTimeout, onTimeout: () {
+      sub.cancel();
+      return (_BodyStatus.timeout, '', 0);
+    });
+  }
+
   Future<void> _handle(HttpRequest req) async {
     final remote = req.connectionInfo?.remoteAddress.address ?? '';
     if (!_isLanSource(remote)) {
@@ -693,7 +756,10 @@ class BridgeServer {
     }
 
     // 2. Bounded body read (POST only), Content-Length mandatory.
+    //    For `/api/throughput/upload`, stream-hash in O(1) memory instead of buffering 2 MiB.
     List<int> body = const [];
+    String? streamedBodySha256;
+    int streamedByteCount = 0;
     if (method == 'POST') {
       final cl = req.contentLength;
       final maxBodyBytes = BridgeProtocol.maxBodyBytesForPath(path);
@@ -701,27 +767,48 @@ class BridgeServer {
       if (cl > maxBodyBytes) {
         return _send(req, HttpStatus.requestEntityTooLarge, 'PAYLOAD_TOO_LARGE', closeConnection: true);
       }
-      if (cl > 0) {
-        final (status, bytes) = await _readBody(req, cl, maxBytes: maxBodyBytes);
-        if (status == _BodyStatus.tooLarge) {
-          return _send(req, HttpStatus.requestEntityTooLarge, 'PAYLOAD_TOO_LARGE', closeConnection: true);
+      final isLargeBody = cl > BridgeProtocol.maxRequestBodyBytes;
+      if (isLargeBody && !_inflightLargeBodyIps.add(remote)) {
+        return _send(req, HttpStatus.tooManyRequests, 'RATE_LIMITED', closeConnection: true);
+      }
+      try {
+        if (cl > 0) {
+          if (path == BridgeProtocol.pathThroughputUp) {
+            final (status, digestHex, count) = await _streamBodySha256(req, cl, maxBytes: maxBodyBytes);
+            if (status == _BodyStatus.tooLarge) {
+              return _send(req, HttpStatus.requestEntityTooLarge, 'PAYLOAD_TOO_LARGE', closeConnection: true);
+            }
+            if (status == _BodyStatus.timeout) {
+              return _send(req, HttpStatus.requestTimeout, 'REQUEST_TIMEOUT', closeConnection: true);
+            }
+            streamedBodySha256 = digestHex;
+            streamedByteCount = count;
+          } else {
+            final (status, bytes) = await _readBody(req, cl, maxBytes: maxBodyBytes);
+            if (status == _BodyStatus.tooLarge) {
+              return _send(req, HttpStatus.requestEntityTooLarge, 'PAYLOAD_TOO_LARGE', closeConnection: true);
+            }
+            if (status == _BodyStatus.timeout) {
+              return _send(req, HttpStatus.requestTimeout, 'REQUEST_TIMEOUT', closeConnection: true);
+            }
+            body = bytes;
+          }
         }
-        if (status == _BodyStatus.timeout) {
-          return _send(req, HttpStatus.requestTimeout, 'REQUEST_TIMEOUT', closeConnection: true);
-        }
-        body = bytes;
+      } finally {
+        if (isLargeBody) _inflightLargeBodyIps.remove(remote);
       }
     } else if (hasBody) {
       return _send(req, HttpStatus.badRequest, 'BODY_NOT_ALLOWED', closeConnection: true);
     }
 
-    // 3. HMAC + single-use nonce verification over the RAW bytes, before any parsing.
+    // 3. HMAC + single-use nonce verification over the RAW bytes (or streamed SHA-256), before any parsing.
     final auth = _guard.verify(
       token: config.token,
       method: method,
       path: path,
       headerLookup: (n) => _header(req, n),
       bodyBytes: body,
+      bodySha256Hex: streamedBodySha256,
     );
     if (!auth.ok) {
       _noteAuthFailure(remote, auth.reason);
@@ -769,7 +856,7 @@ class BridgeServer {
       case BridgeProtocol.pathThroughputDown:
         return _handleThroughputDown(req);
       case BridgeProtocol.pathThroughputUp:
-        return _handleThroughputUp(req, body);
+        return _handleThroughputUp(req, streamedBodySha256 != null ? streamedByteCount : body.length);
       case BridgeProtocol.pathWs:
         return _handleWebSocket(req);
     }
@@ -869,11 +956,11 @@ class BridgeServer {
     }
   }
 
-  Future<void> _handleThroughputUp(HttpRequest req, List<int> body) async {
+  Future<void> _handleThroughputUp(HttpRequest req, int receivedBytes) async {
     // Discard uploaded benchmark bytes immediately without touching disk.
     return _send(req, HttpStatus.ok, {
       'ok': true,
-      'receivedBytes': body.length,
+      'receivedBytes': receivedBytes,
       'serverTsMs': DateTime.now().millisecondsSinceEpoch,
     });
   }
@@ -1017,4 +1104,15 @@ class BridgeServer {
       cancelOnError: true,
     );
   }
+}
+
+class _SingleDigestSink implements Sink<Digest> {
+  final void Function(Digest digest) _onDigest;
+  _SingleDigestSink(this._onDigest);
+
+  @override
+  void add(Digest data) => _onDigest(data);
+
+  @override
+  void close() {}
 }

@@ -191,6 +191,9 @@ class CommercialAuditReportBuilder {
     final hasIppPort = ports.contains(631);
     final hasExplicitNameMatch = _reportSafeModeNamePattern.hasMatch(combined);
     final hasDedicatedVendor = SafeModeCatalog.matchesDedicatedVendor(vendor);
+    final isHpOrPrinterVendor =
+        hasDedicatedVendor ||
+        RegExp(r'\b(hp|hewlett[\s-]?packard)\b', caseSensitive: false).hasMatch(vendor);
 
     // Guard Apple hosts exposing macOS CUPS sharing (TCP/631) from being flagged
     // as standalone printers unless raw printer ports or explicit printer names match.
@@ -205,14 +208,19 @@ class CommercialAuditReportBuilder {
     if (host['isSensitiveHardware'] == true || sensitiveKind.isNotEmpty) {
       return true;
     }
-    if (hasDedicatedVendor || hasDedicatedRawPrintPort || hasIppPort || hasExplicitNameMatch) {
+    if (hasDedicatedVendor ||
+        hasDedicatedRawPrintPort ||
+        (hasIppPort && isHpOrPrinterVendor) ||
+        hasExplicitNameMatch) {
       return true;
     }
     return false;
   }
 
   static bool _isValidHardwareMac(String raw) {
-    final n = Ipv4.normalizeMac(raw);
+    final trimmed = raw.trim();
+    final head = trimmed.contains(' (via ') ? trimmed.split(' (via ').first.trim() : trimmed;
+    final n = Ipv4.normalizeMac(head);
     return n.isNotEmpty && n != '00:00:00:00:00:00' && n != 'FF:FF:FF:FF:FF:FF';
   }
 
@@ -1679,7 +1687,8 @@ ${svgBody.toString().trimRight()}
         final ip = (h['ip'] ?? '').toString();
         final mac = (h['mac'] ?? '').toString().trim();
         final realMac = (h['realHardwareMac'] ?? '').toString().trim();
-        final vendor = (h['vendor'] ?? 'Unknown OUI').toString();
+        final rawVendor = (h['vendor'] ?? '').toString().trim();
+        final vendor = rawVendor.isNotEmpty ? rawVendor : 'Unknown OUI';
         final host = (h['hostname'] ?? '').toString();
         final upnpF = (h['upnpFriendlyName'] ?? h['displayName'] ?? '').toString();
         final upnpM = (h['upnpModelName'] ?? '').toString();
@@ -1767,6 +1776,84 @@ ${svgBody.toString().trimRight()}
       sb.writeln('''
     <div class="scope-note">
       <strong>Audit Scope &amp; Hardware Safe-Mode Note:</strong> Listed open safe ports reflect observed non-intrusive TCP handshake responses on standard service ports only. <strong>Hardware Safe-Mode</strong> permanently quarantines raw printing and EPOS ports (<code>TCP 8080, 8081, 9100–9102</code>) to prevent receipt paper dumps or terminal lockups. This handover document is a local client-side network visibility audit — not a credentialed vulnerability scan, penetration test, or managed switch SNMP/LLDP port dump.
+    </div>
+''');
+    }
+
+    if (wifiNetworks.isNotEmpty) {
+      final allBssidsRedacted = wifiNetworks.every(
+        (n) => Ipv4.normalizeMac((n['bssid'] ?? '').toString()).isEmpty,
+      );
+      final openWifiCount = wifiNetworks.where((n) {
+        final sec = (n['security'] ?? '').toString().trim().toUpperCase();
+        return sec.isEmpty || sec == 'OPEN' || sec == 'NONE';
+      }).length;
+      sb.writeln('''
+    <div class="section">
+      <div class="section-title">
+        <span>802.11 Wi-Fi Spectrum &amp; Channel Inventory (${wifiNetworks.length} Radio${wifiNetworks.length == 1 ? '' : 's'})</span>
+        <span class="badge${openWifiCount > 0 ? ' badge-amber' : ''}">${openWifiCount > 0 ? '$openWifiCount Open SSID${openWifiCount == 1 ? '' : 's'}' : 'All Encrypted'}</span>
+      </div>
+      ${allBssidsRedacted ? '<div class="subnet-meta-strip"><span><strong>Privacy Note:</strong> Host OS redacted 802.11 BSSIDs (Location Services / OS restriction); OUI vendor and Virtual Guest LAA checks were unavailable for these radios.</span></div>' : ''}
+      <div class="table-scroll">
+      <table>
+        <thead>
+          <tr>
+            <th>SSID</th>
+            <th>BSSID &amp; Vendor</th>
+            <th>Band &amp; Channel</th>
+            <th>Signal (RSSI)</th>
+            <th>Security &amp; Status</th>
+          </tr>
+        </thead>
+        <tbody>
+''');
+      for (final w in wifiNetworks) {
+        final rawSsid = (w['ssid'] ?? '').toString().trim();
+        final ssidDisplay = rawSsid.isEmpty ? '<Hidden SSID>' : rawSsid;
+        final rawBssid = (w['bssid'] ?? '').toString().trim();
+        final normBssid = Ipv4.normalizeMac(rawBssid);
+        final bssidDisplay = normBssid.isNotEmpty ? normBssid : (rawBssid.isNotEmpty ? rawBssid : 'Redacted');
+        final wVendor = (w['vendor'] ?? '').toString().trim();
+        final band = (w['band'] ?? '').toString().trim();
+        final ch = _safeInt(w['channel']);
+        final freq = _safeInt(w['frequencyMhz']);
+        final width = _safeInt(w['channelWidthMhz']);
+        final chParts = <String>[
+          if (ch != null && ch > 0) 'Ch $ch',
+          if (band.isNotEmpty) band,
+          if (width != null && width > 0) '$width MHz',
+        ];
+        final chDisplay = chParts.isNotEmpty ? chParts.join(' • ') : '—';
+        final freqSub = (freq != null && freq > 0) ? '<br><small class="cell-meta">$freq MHz</small>' : '';
+        final rssi = _safeInt(w['rssiDbm']);
+        final rssiEst = w['rssiEstimated'] == true;
+        final rssiDisplay = rssi != null ? '$rssi dBm${rssiEst ? ' (est.)' : ''}' : '—';
+        final secRaw = (w['security'] ?? '').toString().trim();
+        final secUpper = secRaw.toUpperCase();
+        final isOpen = secUpper.isEmpty || secUpper == 'OPEN' || secUpper == 'NONE';
+        final secLabel = isOpen ? 'OPEN' : secRaw;
+        final isConnected = w['isConnected'] == true;
+        final isVirtualGuest = w['isVirtualGuestLaa'] == true;
+        final badges = <String>[
+          if (isConnected) '<span class="badge">CONNECTED</span>',
+          if (isVirtualGuest) '<span class="badge badge-amber">VIRTUAL GUEST LAA</span>',
+          if (isOpen) '<span class="badge badge-amber">OPEN</span>',
+        ];
+        sb.writeln('''
+          <tr>
+            <td><strong>${_esc(ssidDisplay)}</strong></td>
+            <td class="col-mac"><code>${_esc(bssidDisplay)}</code>${wVendor.isNotEmpty ? '<br><small class="cell-meta">${_esc(wVendor)}</small>' : ''}</td>
+            <td class="nowrap">${_esc(chDisplay)}$freqSub</td>
+            <td class="nowrap">${_esc(rssiDisplay)}</td>
+            <td>${_esc(secLabel)}${badges.isNotEmpty ? ' ${badges.join(' ')}' : ''}</td>
+          </tr>
+''');
+      }
+      sb.writeln('''
+        </tbody>
+      </table>
+      </div>
     </div>
 ''');
     }

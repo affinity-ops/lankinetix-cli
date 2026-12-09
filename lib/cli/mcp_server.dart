@@ -48,6 +48,7 @@ class DefaultCliMcpBackend implements McpLanBackend {
   final BridgeHostEnricher enricher;
   final Future<LanInterface?> Function() interfaceDetector;
   final bool enrichHosts;
+  final Duration enrichmentTimeout;
   OuiVendorLookup? _oui;
 
   DefaultCliMcpBackend({
@@ -59,6 +60,7 @@ class DefaultCliMcpBackend implements McpLanBackend {
     BridgeHostEnricher? enricher,
     Future<LanInterface?> Function()? interfaceDetector,
     this.enrichHosts = true,
+    this.enrichmentTimeout = const Duration(seconds: 22),
     OuiVendorLookup? oui,
   })  : arpReader = arpReader ?? SystemArpReader(),
         ipv6Reader = ipv6Reader ?? SystemIpv6NeighborReader(),
@@ -80,12 +82,8 @@ class DefaultCliMcpBackend implements McpLanBackend {
     return p;
   }
 
-  Future<void> _refuseSymlink(String path, String label) async {
-    final clean = _stripTrailingSeps(path);
-    if (await FileSystemEntity.isLink(clean) || Link(clean).existsSync()) {
-      throw BridgeSecurityException('Refusing symlink $label: $clean');
-    }
-  }
+  Future<void> _refuseSymlink(String path, String label) =>
+      refuseSymlinkPathAndAncestors(path, label);
 
   static int _compareIpv4(String a, String b) {
     final oa = Ipv4.parse(a);
@@ -137,17 +135,52 @@ class DefaultCliMcpBackend implements McpLanBackend {
     return store.current;
   }
 
-  Future<({SubnetAuditSnapshot snapshot, int ipv6NeighborCount})> _discoverLiveSubnet() async {
+  Future<
+      ({
+        SubnetAuditSnapshot snapshot,
+        int ipv6NeighborCount,
+        ArpWakeResult arpWake,
+        bool enrichmentTimedOut,
+      })> _discoverLiveSubnet() async {
     final stopwatch = Stopwatch()..start();
     final oui = await _ensureOui();
     final lanIf = await interfaceDetector();
     final gw = await gatewayResolver.resolve();
-    final rawArp = await arpReader.read().timeout(const Duration(seconds: 6), onTimeout: () => const []);
-    final rawIpv6 = await ipv6Reader.read().timeout(const Duration(seconds: 5), onTimeout: () => const []);
     final localIps = await localIpv4Addresses();
-    final prefix = Ipv4.slash24Prefix(
-      lanIf != null && lanIf.ip.isNotEmpty ? lanIf.ip : gw.ip,
-    );
+    final lanPrefix = lanIf != null ? Ipv4.slash24Prefix(lanIf.ip) : '';
+    final prefix = lanPrefix.isNotEmpty ? lanPrefix : Ipv4.slash24Prefix(gw.ip);
+
+    // Warm up the OS kernel ARP cache across .1-.254 BEFORE reading `arp -an` / `ip neigh`,
+    // matching `lankinetix scan`, while scraping the gateway's attached-devices table in parallel.
+    ArpWakeResult arpWake = const ArpWakeResult.skipped();
+    if (enrichHosts) {
+      final wakeFuture = prefix.isNotEmpty
+          ? enricher.wakeSubnetArpCache(prefix, excludeIps: localIps).timeout(
+                const Duration(seconds: 6),
+                onTimeout: () => const ArpWakeResult(
+                  attempted: true,
+                  succeeded: false,
+                  warning:
+                      'ARP warm-up UDP sweep timed out after 6s; results reflect only pre-existing kernel ARP cache entries.',
+                ),
+              )
+          : Future<ArpWakeResult>.value(const ArpWakeResult.skipped());
+      final scrapeFuture = gw.ip.isNotEmpty
+          ? enricher
+              .scrapeGatewayAttachedDevices(gw.ip)
+              .timeout(const Duration(seconds: 4), onTimeout: () {})
+              .catchError((_) {})
+          : Future<void>.value();
+      final preRead = await Future.wait<Object?>(<Future<Object?>>[wakeFuture, scrapeFuture]);
+      arpWake = preRead[0] as ArpWakeResult;
+    }
+
+    final tableReads = await Future.wait<Object?>(<Future<Object?>>[
+      arpReader.read().timeout(const Duration(seconds: 6), onTimeout: () => const <ArpEntry>[]),
+      ipv6Reader.read().timeout(const Duration(seconds: 5), onTimeout: () => const <Ipv6NeighborEntry>[]),
+    ]);
+    final rawArp = tableReads[0] as List<ArpEntry>;
+    final rawIpv6 = tableReads[1] as List<Ipv6NeighborEntry>;
 
     final arpByIp = <String, ArpEntry>{};
     for (final e in rawArp) {
@@ -157,15 +190,12 @@ class DefaultCliMcpBackend implements McpLanBackend {
     }
     final entries = arpByIp.values.toList()..sort((a, b) => _compareIpv4(a.ip, b.ip));
     final allArpByIp = <String, String>{for (final e in entries) e.ip: e.mac};
-    final ipv6ByMac = groupIpv6ByMac(rawIpv6.where((e) => isReportableIpv6Neighbor(e.ip, e.mac)));
+    final reportableIpv6 = rawIpv6.where((e) => isReportableIpv6Neighbor(e.ip, e.mac)).toList();
+    final ipv6ByMac = groupIpv6ByMac(reportableIpv6);
 
     final enrichments = <String, BridgeHostEnrichment>{};
+    bool enrichmentTimedOut = false;
     if (enrichHosts && entries.isNotEmpty) {
-      if (gw.ip.isNotEmpty) {
-        try {
-          await enricher.scrapeGatewayAttachedDevices(gw.ip).timeout(const Duration(seconds: 4));
-        } catch (_) {}
-      }
       await enricher
           .enrichHostsBounded(
             entries,
@@ -173,7 +203,13 @@ class DefaultCliMcpBackend implements McpLanBackend {
             vendorLookup: oui.lookup,
             onHostEnriched: (e, enriched) => enrichments[e.ip] = enriched,
           )
-          .timeout(const Duration(seconds: 9), onTimeout: () => const {});
+          .timeout(
+            enrichmentTimeout,
+            onTimeout: () {
+              enrichmentTimedOut = true;
+              return const <String, BridgeHostEnrichment>{};
+            },
+          );
     }
 
     final reconciled = BridgeHostEnricher.reconcileLanArchitecture(
@@ -221,25 +257,35 @@ class DefaultCliMcpBackend implements McpLanBackend {
 
     stopwatch.stop();
     final discoveryPlanes = <String>[
+      if (arpWake.attempted && arpWake.succeeded) 'UDP ARP Warm-Up',
       'Kernel L2 ARP',
       if (hosts.any((h) => (h['latencyMs'] as num? ?? 0) > 0 || (h['openPorts'] as List? ?? const []).isNotEmpty))
         'Safe TCP/ICMP Probe',
       if (hosts.any((h) => (h['upnpFriendlyName'] ?? '').toString().isNotEmpty || (h['hostname'] ?? '').toString().isNotEmpty))
-        'mDNS/UPnP/NetBIOS',
-      if (rawIpv6.isNotEmpty) 'IPv6 NDP',
+        'OS PTR / HTTP / UPnP',
+      if (reportableIpv6.isNotEmpty) 'IPv6 NDP',
     ];
     final cidr = prefix.isEmpty ? 'local/24' : '$prefix.0/24';
     final snap = SubnetAuditSnapshot(
       subnetCidr: cidr,
       gatewayIp: gw.ip,
       gatewayMac: gwMac,
-      clientIsolationDetected: hosts.length == 1 && hosts.first['ip'] == gw.ip,
+      // Do not false-positive AP Client Isolation if the ARP warm-up UDP sweep was skipped or blocked.
+      clientIsolationDetected: arpWake.attempted &&
+          arpWake.succeeded &&
+          hosts.length == 1 &&
+          hosts.first['ip'] == gw.ip,
       scannedAt: DateTime.now().toUtc(),
       scanDurationMs: stopwatch.elapsedMilliseconds,
       discoveryMethods: discoveryPlanes,
       hosts: hosts,
     );
-    return (snapshot: snap, ipv6NeighborCount: rawIpv6.length);
+    return (
+      snapshot: snap,
+      ipv6NeighborCount: reportableIpv6.length,
+      arpWake: arpWake,
+      enrichmentTimedOut: enrichmentTimedOut,
+    );
   }
 
   @override
@@ -268,7 +314,12 @@ class DefaultCliMcpBackend implements McpLanBackend {
       'gatewayIp': live.snapshot.gatewayIp,
       'gatewayMac': live.snapshot.gatewayMac,
       'clientIsolationDetected': live.snapshot.clientIsolationDetected,
+      'arpSweepSucceeded': live.arpWake.succeeded,
+      'arpSweepWarning': live.arpWake.warning,
+      'enrichmentTimedOut': live.enrichmentTimedOut,
       'scannedAt': live.snapshot.scannedAt.toUtc().toIso8601String(),
+      'scanDurationMs': live.snapshot.scanDurationMs,
+      'discoveryMethods': live.snapshot.discoveryMethods,
       'hostCount': live.snapshot.hosts.length,
       'ipv6NeighborCount': live.ipv6NeighborCount,
       'hosts': live.snapshot.hosts,
@@ -278,8 +329,8 @@ class DefaultCliMcpBackend implements McpLanBackend {
   @override
   Future<Map<String, dynamic>> scanWifi() async {
     final result = await wifiScanner.scan().timeout(
-          const Duration(seconds: 12),
-          onTimeout: () => WifiScanResult.unsupported('Wi-Fi scan timed out after 12s'),
+          const Duration(seconds: 25),
+          onTimeout: () => WifiScanResult.unsupported('Wi-Fi scan timed out after 25s'),
         );
     if (!result.supported) {
       return <String, dynamic>{
@@ -291,6 +342,9 @@ class DefaultCliMcpBackend implements McpLanBackend {
         'networkCount': 0,
         'openNetworkCount': 0,
         'virtualGuestCount': 0,
+        'bssidRedacted': false,
+        'bssidRedactionNote': null,
+        'ssidRedacted': false,
         'networks': const <Map<String, dynamic>>[],
       };
     }
@@ -309,17 +363,28 @@ class DefaultCliMcpBackend implements McpLanBackend {
       final normBssid = Ipv4.normalizeMac(n.bssid);
       final vendor = normBssid.isNotEmpty ? oui.lookup(normBssid) : '';
       final isVirtualGuest = normBssid.isNotEmpty &&
-          (connectedBssids.any((cb) => Ipv4.isVirtualGuestBssidOf(normBssid, cb)) ||
-              Ipv4.isLocallyAdministeredMac(normBssid));
-      if (n.security.trim().toUpperCase() == 'OPEN') openNetworkCount++;
+          !n.isConnected &&
+          connectedBssids.any((cb) => Ipv4.isVirtualGuestBssidOf(normBssid, cb));
+      final secUpper = n.security.trim().toUpperCase();
+      final isOpen = secUpper.isEmpty || secUpper == 'OPEN' || secUpper == 'NONE';
+      if (isOpen) openNetworkCount++;
       if (isVirtualGuest) virtualGuestCount++;
       networks.add(<String, dynamic>{
         ...n.toJson(),
+        'security': isOpen ? 'OPEN' : n.security,
         'bssid': normBssid.isNotEmpty ? normBssid : n.bssid,
         'vendor': vendor,
         'isVirtualGuestLaa': isVirtualGuest,
       });
     }
+
+    final bssidRedacted = result.networks.isNotEmpty &&
+        result.networks.every((n) => Ipv4.normalizeMac(n.bssid).isEmpty);
+    final bssidRedactionNote = bssidRedacted
+        ? 'OS redacted all Wi-Fi BSSIDs (e.g. macOS strips BSSIDs from system_profiler/airport without Location Services). OUI vendor lookup and Virtual Guest LAA detection could not run.'
+        : null;
+    final ssidRedacted = result.networks.isNotEmpty &&
+        result.networks.every((n) => n.ssid.trim().toLowerCase() == '<redacted>');
 
     return <String, dynamic>{
       'readOnly': true,
@@ -330,6 +395,9 @@ class DefaultCliMcpBackend implements McpLanBackend {
       'networkCount': networks.length,
       'openNetworkCount': openNetworkCount,
       'virtualGuestCount': virtualGuestCount,
+      'bssidRedacted': bssidRedacted,
+      'bssidRedactionNote': bssidRedactionNote,
+      'ssidRedacted': ssidRedacted,
       'networks': networks,
     };
   }
@@ -345,6 +413,9 @@ class DefaultCliMcpBackend implements McpLanBackend {
       'readOnly': true,
       'subnetCidr': live.snapshot.subnetCidr,
       'baselineExisted': baseline != null,
+      'arpSweepSucceeded': live.arpWake.succeeded,
+      'arpSweepWarning': live.arpWake.warning,
+      'enrichmentTimedOut': live.enrichmentTimedOut,
       'hasChanges': diff.hasChanges,
       'addedCount': diff.added.length,
       'removedCount': diff.removed.length,
@@ -369,16 +440,40 @@ class DefaultCliMcpBackend implements McpLanBackend {
       'savedSubnets': [
         for (final s in saved.values) s.toJson(),
       ],
+      'syncedSubnets': survey?.scannedSubnets ?? const <Map<String, dynamic>>[],
+      'floorplan': survey?.floorplan,
       'walkTestWaypoints': survey?.zoneSurveyWaypoints ?? const <Map<String, dynamic>>[],
       'customDeviceLabels': survey?.customDeviceLabels ?? const <Map<String, dynamic>>[],
     };
   }
 
+  static String _latestScannedAtIso(List<SubnetAuditSnapshot> subnets) {
+    if (subnets.isEmpty) return DateTime.now().toUtc().toIso8601String();
+    DateTime latest = subnets.first.scannedAt.toUtc();
+    for (final s in subnets.skip(1)) {
+      final ts = s.scannedAt.toUtc();
+      if (ts.isAfter(latest)) latest = ts;
+    }
+    return latest.toIso8601String();
+  }
+
   @override
   Future<Map<String, dynamic>> listSafeModeHosts() async {
     final saved = await _readSavedSubnets();
-    final subnets = saved.values.toList();
+    final survey = await _readSavedSurvey();
+    final byCidr = <String, SubnetAuditSnapshot>{...saved};
+    if (survey != null) {
+      for (final raw in survey.scannedSubnets) {
+        final snap = SubnetAuditSnapshot.fromJson(raw);
+        if (snap.subnetCidr.isNotEmpty) {
+          byCidr.putIfAbsent(snap.subnetCidr, () => snap);
+        }
+      }
+    }
+    final subnets = byCidr.values.toList()..sort((a, b) => a.subnetCidr.compareTo(b.subnetCidr));
+    String dataSource = 'saved';
     if (subnets.isEmpty) {
+      dataSource = 'live';
       subnets.add((await _discoverLiveSubnet()).snapshot);
     }
     final safeHosts = <Map<String, dynamic>>[];
@@ -394,7 +489,9 @@ class DefaultCliMcpBackend implements McpLanBackend {
     }
     return <String, dynamic>{
       'readOnly': true,
-      'quarantinedPorts': const [8080, 8081, 9100, 9101, 9102],
+      'dataSource': dataSource,
+      'scannedAt': _latestScannedAtIso(subnets),
+      'quarantinedPorts': const [515, 631, 8080, 8081, 9100, 9101, 9102],
       'safeModeHostCount': safeHosts.length,
       'hosts': safeHosts,
     };
@@ -404,13 +501,19 @@ class DefaultCliMcpBackend implements McpLanBackend {
   Future<Map<String, dynamic>> exportAuditSummary({String? venue}) async {
     final saved = await _readSavedSubnets();
     final survey = await _readSavedSurvey();
-    final subnets = saved.values.toList()..sort((a, b) => a.subnetCidr.compareTo(b.subnetCidr));
-    if (subnets.isEmpty && survey != null) {
+    final byCidr = <String, SubnetAuditSnapshot>{...saved};
+    if (survey != null) {
       for (final raw in survey.scannedSubnets) {
-        subnets.add(SubnetAuditSnapshot.fromJson(raw));
+        final snap = SubnetAuditSnapshot.fromJson(raw);
+        if (snap.subnetCidr.isNotEmpty) {
+          byCidr.putIfAbsent(snap.subnetCidr, () => snap);
+        }
       }
     }
+    final subnets = byCidr.values.toList()..sort((a, b) => a.subnetCidr.compareTo(b.subnetCidr));
+    String dataSource = 'saved';
     if (subnets.isEmpty) {
+      dataSource = 'live';
       subnets.add((await _discoverLiveSubnet()).snapshot);
     }
     final waypoints = survey?.zoneSurveyWaypoints ?? const <Map<String, dynamic>>[];
@@ -418,6 +521,8 @@ class DefaultCliMcpBackend implements McpLanBackend {
     final cleanedVenue = BridgeProtocol.sanitizeText(venue ?? survey?.projectName ?? '', maxLength: 120);
     return <String, dynamic>{
       'readOnly': true,
+      'dataSource': dataSource,
+      'scannedAt': _latestScannedAtIso(subnets),
       'venueTitle': cleanedVenue.isNotEmpty ? cleanedVenue : 'LanKinetix Local Audit',
       ...summary,
       'subnets': [
@@ -437,9 +542,14 @@ class DefaultCliMcpBackend implements McpLanBackend {
 class LanKinetixMcpServer {
   static const int maxLineBytes = 262144;
   static const String protocolVersion = '2024-11-05';
+  static const Set<String> supportedProtocolVersions = <String>{
+    '2024-11-05',
+    '2025-03-26',
+    '2025-06-18',
+  };
   static const String serverName = 'lankinetix-local-mcp';
   static const String serverTitle = 'LanKinetix Local LAN & Wi-Fi Auditor (ASAI)';
-  static const String serverVersion = '3.2.6';
+  static const String serverVersion = '3.2.7';
   static const String websiteUrl = 'https://lankinetix.com';
   static const String poweredByTag = 'LanKinetix Local MCP v$serverVersion • ASAI ($websiteUrl)';
 
@@ -452,8 +562,9 @@ class LanKinetixMcpServer {
       'clearly flag Safe-Mode protected printers/EPOS hardware (SAFE LOCK), and never invent MAC addresses, SSIDs, or ports absent from tool output.';
 
   final McpLanBackend backend;
+  final StringSink? errSink;
 
-  const LanKinetixMcpServer({required this.backend});
+  const LanKinetixMcpServer({required this.backend, this.errSink});
 
   /// Renders the LanKinetix × ASAI ASCII radar startup banner for `stderr` ONLY.
   ///
@@ -576,10 +687,10 @@ class LanKinetixMcpServer {
           'name': 'scan_subnet',
           'title': 'LanKinetix • Scan Local /24 Subnet',
           'description':
-              'Run a live read-only Layer-2/Layer-3 inventory of the host machine\'s active local `/24` LAN using OS ARP + IPv6 neighbor tables and safe-port enrichment, returning the complete per-host array (`hosts[]`). '
+              'Run a live read-only Layer-2/Layer-3 inventory of the host machine\'s active local `/24` LAN: first warms up the OS kernel ARP cache across `.1–.254` with an unprivileged 1-byte UDP sweep, then reads OS ARP + IPv6 neighbor tables and runs bounded safe-port enrichment, returning the complete per-host array (`hosts[]`). '
               'Use this when you need every currently online LAN host (IP, MAC, vendor, hostname, safe open ports, L2 parent, IPv6). '
               'Do NOT use for wireless channel/SSID scanning (use `scan_wifi`), baseline change-only deltas (use `diff_baseline`), printer/EPOS-only filtering (use `list_safe_mode_hosts`), or aggregate KPIs (use `export_audit_summary`). '
-              'Hardware Safe-Mode permanently quarantines TCP ports 8080, 8081, and 9100–9102 with `SO_LINGER=0` teardown. Never writes to `site_profile.json` (run `lankinetix scan` CLI to save a baseline). Sets `clientIsolationDetected: true` if AP/VLAN isolation blocks peer ARP.',
+              'Hardware Safe-Mode permanently quarantines TCP ports 8080, 8081, and 9100–9102 with `SO_LINGER=0` teardown. Never writes to `site_profile.json` (run `lankinetix scan` CLI to save a baseline). Reports `arpSweepSucceeded: false` with an actionable `arpSweepWarning` if OS Local Network privacy blocks UDP warm-up, sets `enrichmentTimedOut: true` if enrichment hits its budget (preserving partial results), and sets `clientIsolationDetected: true` only when the ARP sweep succeeded and only the gateway answered.',
           'annotations': <String, dynamic>{
             'title': 'LanKinetix • Scan Local /24 Subnet',
             'readOnlyHint': true,
@@ -601,7 +712,12 @@ class LanKinetixMcpServer {
               'gatewayIp',
               'gatewayMac',
               'clientIsolationDetected',
+              'arpSweepSucceeded',
+              'arpSweepWarning',
+              'enrichmentTimedOut',
               'scannedAt',
+              'scanDurationMs',
+              'discoveryMethods',
               'hostCount',
               'ipv6NeighborCount',
               'hosts',
@@ -613,7 +729,26 @@ class LanKinetixMcpServer {
               'gatewayIp': <String, dynamic>{'type': 'string'},
               'gatewayMac': <String, dynamic>{'type': 'string'},
               'clientIsolationDetected': <String, dynamic>{'type': 'boolean'},
+              'arpSweepSucceeded': <String, dynamic>{
+                'type': 'boolean',
+                'description':
+                    'False when the unprivileged UDP ARP warm-up sweep was blocked (e.g. macOS Local Network permission denied), meaning results only reflect pre-existing kernel ARP cache entries.',
+              },
+              'arpSweepWarning': <String, dynamic>{
+                'type': <String>['string', 'null'],
+                'description': 'Actionable warning when `arpSweepSucceeded` is false; null otherwise.',
+              },
+              'enrichmentTimedOut': <String, dynamic>{
+                'type': 'boolean',
+                'description':
+                    'True if host enrichment hit the time budget on a large subnet; partial enrichments already collected are preserved alongside full L2 ARP/OUI entries.',
+              },
               'scannedAt': <String, dynamic>{'type': 'string', 'format': 'date-time'},
+              'scanDurationMs': <String, dynamic>{'type': 'integer'},
+              'discoveryMethods': <String, dynamic>{
+                'type': 'array',
+                'items': <String, dynamic>{'type': 'string'},
+              },
               'hostCount': <String, dynamic>{'type': 'integer'},
               'ipv6NeighborCount': <String, dynamic>{'type': 'integer'},
               'hosts': <String, dynamic>{
@@ -628,10 +763,10 @@ class LanKinetixMcpServer {
           'name': 'scan_wifi',
           'title': 'LanKinetix • Scan Local 802.11 Wi-Fi Spectrum',
           'description':
-              'Run a live read-only 802.11 wireless spectrum scan on the local host\'s Wi-Fi adapter (`wdutil`/`system_profiler` on macOS, `nmcli`/`iw` on Linux, `netsh wlan` on Windows), returning nearby access points with SSID, BSSID, OUI vendor, band (`2.4/5/6 GHz`), channel, frequency MHz, RSSI dBm, security mode, connected flag, and Virtual Guest LAA detection. '
+              'Run a live read-only 802.11 wireless spectrum scan on the local host\'s Wi-Fi adapter (`airport`/`system_profiler` on macOS, `nmcli`/`iw` on Linux, `netsh wlan` on Windows), returning nearby access points with SSID, BSSID, OUI vendor, band (`2.4/5/6 GHz`), channel, frequency MHz, RSSI dBm, normalized security mode (`OPEN` for unencrypted/NONE networks), connected flag, and Virtual Guest LAA detection. '
               'Use this for live Wi-Fi channel contention, rogue/open SSID checks, and BSSID security audits. '
               'Do NOT use for wired/LAN IP device discovery (use `scan_subnet`) or previously recorded multi-room walk-test waypoints (use `get_site_survey`). '
-              'Strictly passive/read-only (never changes Wi-Fi networks or injects frames). On headless containers or desktops without a wireless adapter, returns `supported: false` with an explicit `reason` and empty `networks[]` rather than failing.',
+              'Strictly passive/read-only (never changes Wi-Fi networks or injects frames). On headless containers or desktops without a wireless adapter, returns `supported: false` with an explicit `reason` and empty `networks[]`. When macOS/OS privacy redacts all BSSIDs or SSIDs, sets `bssidRedacted` / `ssidRedacted` so callers know OUI vendor and Virtual Guest LAA checks could not run.',
           'annotations': <String, dynamic>{
             'title': 'LanKinetix • Scan Local 802.11 Wi-Fi Spectrum',
             'readOnlyHint': true,
@@ -656,6 +791,9 @@ class LanKinetixMcpServer {
               'networkCount',
               'openNetworkCount',
               'virtualGuestCount',
+              'bssidRedacted',
+              'bssidRedactionNote',
+              'ssidRedacted',
               'networks',
             ],
             'properties': <String, dynamic>{
@@ -671,6 +809,19 @@ class LanKinetixMcpServer {
               'networkCount': <String, dynamic>{'type': 'integer'},
               'openNetworkCount': <String, dynamic>{'type': 'integer'},
               'virtualGuestCount': <String, dynamic>{'type': 'integer'},
+              'bssidRedacted': <String, dynamic>{
+                'type': 'boolean',
+                'description':
+                    'True when the OS stripped all BSSIDs (e.g. macOS without Location Services), preventing OUI vendor and Virtual Guest LAA evaluation.',
+              },
+              'bssidRedactionNote': <String, dynamic>{
+                'type': <String>['string', 'null'],
+                'description': 'Human-readable explanation when `bssidRedacted` is true; null otherwise.',
+              },
+              'ssidRedacted': <String, dynamic>{
+                'type': 'boolean',
+                'description': 'True when the OS redacted all SSID names to `<redacted>`.',
+              },
               'networks': <String, dynamic>{
                 'type': 'array',
                 'items': <String, dynamic>{'type': 'object'},
@@ -705,6 +856,9 @@ class LanKinetixMcpServer {
               'readOnly',
               'subnetCidr',
               'baselineExisted',
+              'arpSweepSucceeded',
+              'arpSweepWarning',
+              'enrichmentTimedOut',
               'hasChanges',
               'addedCount',
               'removedCount',
@@ -719,6 +873,16 @@ class LanKinetixMcpServer {
               'readOnly': <String, dynamic>{'type': 'boolean'},
               'subnetCidr': <String, dynamic>{'type': 'string'},
               'baselineExisted': <String, dynamic>{'type': 'boolean'},
+              'arpSweepSucceeded': <String, dynamic>{
+                'type': 'boolean',
+                'description':
+                    'False when the UDP ARP warm-up sweep was blocked; `removed` may contain online hosts missing from a cold ARP cache.',
+              },
+              'arpSweepWarning': <String, dynamic>{
+                'type': <String>['string', 'null'],
+                'description': 'Actionable warning when `arpSweepSucceeded` is false; null otherwise.',
+              },
+              'enrichmentTimedOut': <String, dynamic>{'type': 'boolean'},
               'hasChanges': <String, dynamic>{'type': 'boolean'},
               'addedCount': <String, dynamic>{'type': 'integer'},
               'removedCount': <String, dynamic>{'type': 'integer'},
@@ -734,9 +898,9 @@ class LanKinetixMcpServer {
           'name': 'list_safe_mode_hosts',
           'title': 'LanKinetix • List Safe-Mode Printers & EPOS',
           'description':
-              'Return only sensitive printers (18 dedicated printer vendors plus HP Inc. printers on TCP/631) and payment/EPOS terminals (11 POS vendors) protected by LanKinetix Hardware Safe-Mode (TCP ports 8080, 8081, and 9100–9102 permanently quarantined; Apple macOS CUPS TCP/631 Macs excluded from false positives). '
+              'Return only sensitive printers (18 dedicated printer vendors and explicit printer hostnames/models) and payment/EPOS terminals (11 POS vendors) protected by LanKinetix Hardware Safe-Mode (CLI/MCP/Bridge permanently quarantine TCP ports 515, 631, 8080, 8081, and 9100–9102; non-printer CUPS/Apple hosts are excluded from false positives). '
               'Use this specifically for printer/EPOS safety checks and PCI/till segmentation audits; use `scan_subnet` instead for all LAN devices or `export_audit_summary` for aggregate counts across the whole site. '
-              'Strictly read-only: reads saved `site_profile.json` subnets first (zero network traffic) and falls back to a live read-only `/24` sweep only when no saved snapshots exist. Returns `safeModeHostCount: 0` with an empty `hosts[]` array if none are detected.',
+              'Strictly read-only: reads saved `site_profile.json` and `site_survey.json` subnets first (`dataSource: "saved"`, zero network traffic) and falls back to a live read-only `/24` sweep (`dataSource: "live"`) only when no saved snapshots exist. Always reports `dataSource` and `scannedAt`. Returns `safeModeHostCount: 0` with an empty `hosts[]` array if none are detected.',
           'annotations': <String, dynamic>{
             'title': 'LanKinetix • List Safe-Mode Printers & EPOS',
             'readOnlyHint': true,
@@ -751,10 +915,20 @@ class LanKinetixMcpServer {
           },
           'outputSchema': <String, dynamic>{
             'type': 'object',
-            'required': <String>['poweredBy', 'readOnly', 'quarantinedPorts', 'safeModeHostCount', 'hosts'],
+            'required': <String>[
+              'poweredBy',
+              'readOnly',
+              'dataSource',
+              'scannedAt',
+              'quarantinedPorts',
+              'safeModeHostCount',
+              'hosts',
+            ],
             'properties': <String, dynamic>{
               'poweredBy': <String, dynamic>{'type': 'string'},
               'readOnly': <String, dynamic>{'type': 'boolean'},
+              'dataSource': <String, dynamic>{'type': 'string', 'enum': <String>['saved', 'live']},
+              'scannedAt': <String, dynamic>{'type': 'string', 'format': 'date-time'},
               'quarantinedPorts': <String, dynamic>{
                 'type': 'array',
                 'items': <String, dynamic>{'type': 'integer'},
@@ -771,9 +945,9 @@ class LanKinetixMcpServer {
           'name': 'get_site_survey',
           'title': 'LanKinetix • Read Saved Site Survey & Waypoints',
           'description':
-              'Read raw persisted local survey data from disk: saved multi-subnet snapshots (`site_profile.json`) plus Mobile ↔ Desktop synced `lankinetix.site_project.v1` room-by-room walk-test RSSI waypoints and custom device labels (`site_survey.json`). '
-              'Use this when you need individual room dBm measurements, custom user labels, or raw saved subnet records; use `export_audit_summary` instead for rolled-up KPI totals without raw arrays, or `scan_wifi` for live RF airspace right now. '
-              'Strictly local disk read only — performs zero network probes, zero disk writes, and refuses symlinks (`-32001`). When no survey has been synced via the Companion Bridge `/api/survey` or `.lankinetix.json`, returns `hasSyncedSurvey: false` with empty waypoint/label arrays.',
+              'Read raw persisted local survey data from disk: saved multi-subnet snapshots (`site_profile.json`) plus Mobile ↔ Desktop synced `lankinetix.site_project.v1` subnets (`syncedSubnets`), floorplan metadata (`floorplan`), room-by-room walk-test RSSI waypoints, and custom device labels (`site_survey.json`). '
+              'Use this when you need individual room dBm measurements, custom user labels, floorplan survey metadata, or raw saved/synced subnet records; use `export_audit_summary` instead for rolled-up KPI totals without raw arrays, or `scan_wifi` for live RF airspace right now. '
+              'Strictly local disk read only — performs zero network probes, zero disk writes, and refuses symlinks and symlinked ancestor directories (`-32001`). When no survey has been synced via the Companion Bridge `/api/survey` or `.lankinetix.json`, returns `hasSyncedSurvey: false` with empty waypoint/label arrays.',
           'annotations': <String, dynamic>{
             'title': 'LanKinetix • Read Saved Site Survey & Waypoints',
             'readOnlyHint': true,
@@ -796,6 +970,8 @@ class LanKinetixMcpServer {
               'sourcePlatform',
               'exportedAt',
               'savedSubnets',
+              'syncedSubnets',
+              'floorplan',
               'walkTestWaypoints',
               'customDeviceLabels',
             ],
@@ -807,6 +983,8 @@ class LanKinetixMcpServer {
               'sourcePlatform': <String, dynamic>{'type': 'string'},
               'exportedAt': <String, dynamic>{'type': <String>['string', 'null']},
               'savedSubnets': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
+              'syncedSubnets': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
+              'floorplan': <String, dynamic>{'type': <String>['object', 'null']},
               'walkTestWaypoints': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
               'customDeviceLabels': <String, dynamic>{'type': 'array', 'items': <String, dynamic>{'type': 'object'}},
             },
@@ -818,7 +996,7 @@ class LanKinetixMcpServer {
           'description':
               'Compute aggregated site-level audit KPIs and subnet readiness counts (`subnetCount`, `hostCount`, L2-identified vs actively responsive vs passive evidence counts, `extenderCount`, `safeModeHostCount`, `isolatedSubnetCount`, `dualStackIpv6HostCount`, `walkTestZoneCount`, `walkTestPassCount`) in memory. '
               'Use this when you want an executive scorecard or handover summary without fetching full per-host or per-waypoint arrays; use `get_site_survey` instead for raw room waypoints/labels or `scan_subnet` for the live host table. '
-              'Strictly read-only — returns JSON in memory and never writes HTML, PDF, or JSON files to disk (use `lankinetix export` CLI to generate report files). Aggregates saved `site_profile.json` and `site_survey.json` first, falling back to a live `/24` sweep if no saved snapshots exist.',
+              'Strictly read-only — returns JSON in memory and never writes HTML, PDF, or JSON files to disk (use `lankinetix export` CLI to generate report files). Aggregates saved `site_profile.json` and `site_survey.json` first (`dataSource: "saved"`), falling back to a live `/24` sweep (`dataSource: "live"`) if no saved snapshots exist, and always reports `dataSource` and `scannedAt`.',
           'annotations': <String, dynamic>{
             'title': 'LanKinetix • Compute Local Audit KPIs',
             'readOnlyHint': true,
@@ -844,6 +1022,8 @@ class LanKinetixMcpServer {
             'required': <String>[
               'poweredBy',
               'readOnly',
+              'dataSource',
+              'scannedAt',
               'venueTitle',
               'subnetCount',
               'hostCount',
@@ -862,6 +1042,8 @@ class LanKinetixMcpServer {
             'properties': <String, dynamic>{
               'poweredBy': <String, dynamic>{'type': 'string'},
               'readOnly': <String, dynamic>{'type': 'boolean'},
+              'dataSource': <String, dynamic>{'type': 'string', 'enum': <String>['saved', 'live']},
+              'scannedAt': <String, dynamic>{'type': 'string', 'format': 'date-time'},
               'venueTitle': <String, dynamic>{'type': 'string'},
               'subnetCount': <String, dynamic>{'type': 'integer'},
               'hostCount': <String, dynamic>{'type': 'integer'},
@@ -960,8 +1142,14 @@ class LanKinetixMcpServer {
 
     switch (method) {
       case 'initialize':
+        final initParams = req['params'];
+        final requestedVersion = initParams is Map ? initParams['protocolVersion'] : null;
+        final negotiatedVersion =
+            (requestedVersion is String && supportedProtocolVersions.contains(requestedVersion))
+                ? requestedVersion
+                : protocolVersion;
         return _result(id, <String, dynamic>{
-          'protocolVersion': protocolVersion,
+          'protocolVersion': negotiatedVersion,
           'capabilities': const <String, dynamic>{
             'tools': <String, dynamic>{'listChanged': false},
             'prompts': <String, dynamic>{'listChanged': false},
@@ -1020,10 +1208,18 @@ class LanKinetixMcpServer {
     String promptName,
     Map<String, dynamic> args,
   ) {
-    final venue = BridgeProtocol.sanitizeText(args['venue']?.toString() ?? '', maxLength: 120);
-    final venueSuffix = venue.isNotEmpty ? ' for "$venue"' : '';
     switch (promptName) {
       case 'lan_security_audit':
+        final extra = args.keys.where((k) => k != 'venue').toList();
+        if (extra.isNotEmpty) {
+          return _error(id, -32602, 'Invalid params: unexpected prompt argument(s): ${extra.join(', ')}');
+        }
+        final rawVenue = args['venue'];
+        if (rawVenue != null && rawVenue is! String) {
+          return _error(id, -32602, 'Invalid params: prompt `venue` argument must be a string');
+        }
+        final venue = BridgeProtocol.sanitizeText(rawVenue ?? '', maxLength: 120);
+        final venueSuffix = venue.isNotEmpty ? ' for "$venue"' : '';
         return _result(id, <String, dynamic>{
           'description': 'LanKinetix Safe-Mode LAN & baseline drift audit workflow.',
           'messages': <Map<String, dynamic>>[
@@ -1040,6 +1236,9 @@ class LanKinetixMcpServer {
           ],
         });
       case 'epos_printer_safety_check':
+        if (args.isNotEmpty) {
+          return _error(id, -32602, 'Invalid params: `epos_printer_safety_check` accepts no arguments');
+        }
         return _result(id, <String, dynamic>{
           'description': 'Verify thermal printers and EPOS card terminals protected by LanKinetix Hardware Safe-Mode.',
           'messages': <Map<String, dynamic>>[
@@ -1056,6 +1255,9 @@ class LanKinetixMcpServer {
           ],
         });
       case 'wifi_walktest_report':
+        if (args.isNotEmpty) {
+          return _error(id, -32602, 'Invalid params: `wifi_walktest_report` accepts no arguments');
+        }
         return _result(id, <String, dynamic>{
           'description': 'Summarize live 802.11 Wi-Fi channels, synced LanKinetix walk-test zones, and dead-spot gaps.',
           'messages': <Map<String, dynamic>>[
@@ -1154,7 +1356,11 @@ class LanKinetixMcpServer {
       return _error(id, -32602, e.message);
     } on BridgeSecurityException catch (e) {
       return _error(id, -32001, e.message);
-    } catch (_) {
+    } catch (e) {
+      (errSink ?? stderr).writeln(
+        '[LanKinetix MCP] Internal error in $toolName: ${e.runtimeType}: '
+        '${BridgeProtocol.sanitizeText(e.toString(), maxLength: 240)}',
+      );
       return _error(id, -32603, 'Internal MCP execution error');
     }
   }
@@ -1253,6 +1459,7 @@ Future<int> runMcpCli({
   }
   final server = LanKinetixMcpServer(
     backend: backendOverride ?? DefaultCliMcpBackend(configDirOverride: configDirOverride),
+    errSink: err,
   );
   try {
     await server.serveBytes(inputStream ?? stdin, outSink ?? stdout);

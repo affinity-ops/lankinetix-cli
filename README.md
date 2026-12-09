@@ -4,15 +4,15 @@
 
 [![LanKinetix MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/affinity-ops/lankinetix-cli)
-[![Version](https://img.shields.io/badge/CLI-v3.2.6-065F46?style=flat-square&labelColor=0F172A)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.2.6)
+[![Version](https://img.shields.io/badge/CLI-v3.2.7-065F46?style=flat-square&labelColor=0F172A)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.2.7)
 [![MCP TDQS](https://img.shields.io/badge/MCP%20TDQS-4.7%2F5%20(Grade%20A)-065F46?style=flat-square&labelColor=0F172A)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Read-Only MCP](https://img.shields.io/badge/MCP%20Tools-7%20Read--Only-075985?style=flat-square&labelColor=0F172A)](#local-read-only-mcp-server-lankinetix-mcp)
 [![Hardware Safe-Mode](https://img.shields.io/badge/Safe--Mode-EPOS%20%26%20Printers%20Protected-92400E?style=flat-square&labelColor=0F172A)](#why-lankinetix-cli)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-1E293B?style=flat-square&labelColor=0F172A)](LICENSE)
 
-**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.6`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
+**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.7`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
 
-[Download 5-OS Binaries (v3.2.6)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [App Screenshots](#see-the-full-visual-apps) • [Upgrade & Pricing](#upgrade-to-the-full-native-apps) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
+[Download 5-OS Binaries (v3.2.7)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [App Screenshots](#see-the-full-visual-apps) • [Upgrade & Pricing](#upgrade-to-the-full-native-apps) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
 
 > **Zero cloud accounts. Zero developer telemetry. Zero subscriptions for solo users.**  
 > Engineered by Patrick Matthews • [ASAI (Affinity Smart AI)](https://affinitysmartai.co.uk) • [lankinetix.com](https://lankinetix.com)
@@ -45,15 +45,15 @@ lankinetix --bridge
 
 ## Pre-Compiled Native Binaries (Windows, Raspberry Pi & Direct Downloads)
 
-Or download ready-to-run `v3.2.6` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
+Or download ready-to-run `v3.2.7` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
 
 | Platform | Archive |
 | :--- | :--- |
-| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.6-macos-arm64.zip` |
-| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.6-macos-x86_64.zip` |
-| **Windows (`x64`)** | `lankinetix-cli-v3.2.6-windows-x64.zip` |
-| **Linux (`x64`)** | `lankinetix-cli-v3.2.6-linux-x64.zip` |
-| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.6-linux-arm64.zip` |
+| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.7-macos-arm64.zip` |
+| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.7-macos-x86_64.zip` |
+| **Windows (`x64`)** | `lankinetix-cli-v3.2.7-windows-x64.zip` |
+| **Linux (`x64`)** | `lankinetix-cli-v3.2.7-linux-x64.zip` |
+| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.7-linux-arm64.zip` |
 
 Or run the read-only MCP server via Docker (`ghcr.io/affinity-ops/lankinetix-cli:latest`, using `--network host` on Linux for live host ARP visibility):
 

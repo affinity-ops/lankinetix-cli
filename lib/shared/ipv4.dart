@@ -87,10 +87,10 @@ class Ipv4 {
   ///
   /// Strictly accepts only standard colon (`aa:bb:cc:dd:ee:ff`), hyphen (`aa-bb-cc-dd-ee-ff`),
   /// Cisco dot (`aabb.ccdd.eeff`), or bare 12-hex (`aabbccddeeff`) forms — explicitly rejecting
-  /// 12-digit IPv4 addresses (e.g. `192.168.100.123`) and mixed-separator strings.
+  /// 12-digit IPv4 addresses (e.g. `192.168.100.123`), mixed-separator strings, and trailing junk.
   static String normalizeMac(String raw) {
-    final token = raw.trim().split(' ').first;
-    if (token.isEmpty) return '';
+    final token = raw.trim();
+    if (token.isEmpty || RegExp(r'\s').hasMatch(token)) return '';
     String hex;
     final hasColon = token.contains(':');
     final hasHyphen = token.contains('-');
