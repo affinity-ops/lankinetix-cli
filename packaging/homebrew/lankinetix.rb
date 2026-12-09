@@ -1,28 +1,28 @@
 class Lankinetix < Formula
   desc "Local-first LAN & Wi-Fi forensics CLI, L2 Bridge (:8787) and read-only MCP server"
   homepage "https://lankinetix.com"
-  version "3.2.7"
+  version "3.2.8"
   license "GPL-3.0-only"
 
   on_macos do
     on_arm do
-      url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.7/lankinetix-cli-v3.2.7-macos-arm64.zip"
-      sha256 "2f47f41c45f4d8c77b9a18486f9a36f01e813ec97df520e0cd85f0f7468027f1"
+      url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.8/lankinetix-cli-v3.2.8-macos-arm64.zip"
+      sha256 "b8136d80ef52527b04a8089ca3597e386218c05c1025551c4ae6349b3b29ccdf"
     end
     on_intel do
-      url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.7/lankinetix-cli-v3.2.7-macos-x86_64.zip"
-      sha256 "80afc739ba2e6399b6ade277ab7a2fc77b5d50ce17fcdcf55d200629a42bb5d1"
+      url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.8/lankinetix-cli-v3.2.8-macos-x86_64.zip"
+      sha256 "5af75d944fc4181b1f363315f758aa2467696cd34915393e9dc6d94e44065d54"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.7/lankinetix-cli-v3.2.7-linux-arm64.zip"
-      sha256 "222d1d6127878dffa4b554b14207a90372a71704ecb1c6f76532bc75cbbb2590"
+      url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.8/lankinetix-cli-v3.2.8-linux-arm64.zip"
+      sha256 "7b9cf3b0527dfde29d90d05ea55656f0095e9e4338205c3e82fb3874d3617610"
     end
     on_intel do
-      url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.7/lankinetix-cli-v3.2.7-linux-x64.zip"
-      sha256 "ae053275c458e390f3a7afb04ed3bb6bdbcc131e0bdcee95428491153b16a1e7"
+      url "https://github.com/affinity-ops/lankinetix-cli/releases/download/v3.2.8/lankinetix-cli-v3.2.8-linux-x64.zip"
+      sha256 "4a203c3ac1ed9dd7da6c6a8bb478606ee3319fe63dab9096e1e70210cc503d76"
     end
   end
 
