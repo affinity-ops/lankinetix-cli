@@ -23,7 +23,7 @@ import '../shared/floorplan_heatmap.dart';
 import '../shared/ipv4.dart';
 import 'mcp_server.dart';
 
-const String _cliVersion = '3.2.7';
+const String _cliVersion = '3.2.8';
 
 const String _cliUsage = '''
 LanKinetix Standalone CLI v$_cliVersion — ASAI (Affinity Smart AI)
@@ -413,15 +413,25 @@ LanDiffResult computeLanHostDiff(
     return Ipv4.normalizeMac((h['mac'] ?? '').toString());
   }
 
+  List<String> allMacs(Map<String, dynamic> h) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final raw in <Object?>[h['realHardwareMac'], h['mac']]) {
+      final norm = Ipv4.normalizeMac((raw ?? '').toString());
+      if (norm.isNotEmpty && seen.add(norm)) out.add(norm);
+    }
+    return out;
+  }
+
   final duplicatedMacs = <String>{};
   void countMacs(List<Map<String, dynamic>> hosts) {
     final counts = <String, int>{};
     for (final h in hosts) {
-      final m = effectiveMac(h);
-      if (m.isEmpty) continue;
-      final next = (counts[m] ?? 0) + 1;
-      counts[m] = next;
-      if (next > 1) duplicatedMacs.add(m);
+      for (final m in allMacs(h)) {
+        final next = (counts[m] ?? 0) + 1;
+        counts[m] = next;
+        if (next > 1) duplicatedMacs.add(m);
+      }
     }
   }
 
@@ -444,15 +454,15 @@ LanDiffResult computeLanHostDiff(
   final prevByKey = indexHosts(previousHosts);
   final currByKey = indexHosts(currentHosts);
 
-  final added = <Map<String, dynamic>>[];
-  final removed = <Map<String, dynamic>>[];
+  final unmatchedAdded = <Map<String, dynamic>>[];
+  final unmatchedRemoved = <Map<String, dynamic>>[];
   final ipChanged = <LanHostIpChange>[];
   int unchangedCount = 0;
 
   for (final entry in currByKey.entries) {
     final prev = prevByKey[entry.key];
     if (prev == null) {
-      added.add(entry.value);
+      unmatchedAdded.add(entry.value);
       continue;
     }
     final prevIp = (prev['ip'] ?? '').toString().trim();
@@ -472,9 +482,55 @@ LanDiffResult computeLanHostDiff(
 
   for (final entry in prevByKey.entries) {
     if (!currByKey.containsKey(entry.key)) {
-      removed.add(entry.value);
+      unmatchedRemoved.add(entry.value);
     }
   }
+
+  // Secondary pass: reconcile extender proxy-MAC hosts where one snapshot resolved
+  // `realHardwareMac` and the other only observed the ARP proxy `mac` (or vice versa).
+  final added = <Map<String, dynamic>>[];
+  final pairedRemovedIndices = <int>{};
+  for (final curr in unmatchedAdded) {
+    final currMacs = allMacs(curr).toSet();
+    final currIp = (curr['ip'] ?? '').toString().trim();
+    int matchIdx = -1;
+    if (currMacs.isNotEmpty) {
+      for (int pass = 0; pass < 2 && matchIdx < 0; pass++) {
+        for (int i = 0; i < unmatchedRemoved.length; i++) {
+          if (pairedRemovedIndices.contains(i)) continue;
+          final prev = unmatchedRemoved[i];
+          final prevIp = (prev['ip'] ?? '').toString().trim();
+          if (pass == 0 && prevIp != currIp) continue;
+          final shared = allMacs(prev).where((m) => currMacs.contains(m));
+          if (shared.any((m) => prevIp == currIp || !duplicatedMacs.contains(m))) {
+            matchIdx = i;
+            break;
+          }
+        }
+      }
+    }
+    if (matchIdx >= 0) {
+      pairedRemovedIndices.add(matchIdx);
+      final prev = unmatchedRemoved[matchIdx];
+      final prevIp = (prev['ip'] ?? '').toString().trim();
+      if (prevIp != currIp) {
+        ipChanged.add(LanHostIpChange(
+          mac: effectiveMac(curr).isNotEmpty ? effectiveMac(curr) : effectiveMac(prev),
+          previousIp: prevIp,
+          currentIp: currIp,
+          host: curr,
+        ));
+      } else {
+        unchangedCount++;
+      }
+    } else {
+      added.add(curr);
+    }
+  }
+  final removed = <Map<String, dynamic>>[
+    for (int i = 0; i < unmatchedRemoved.length; i++)
+      if (!pairedRemovedIndices.contains(i)) unmatchedRemoved[i],
+  ];
 
   added.sort((a, b) => _compareIps((a['ip'] ?? '').toString(), (b['ip'] ?? '').toString()));
   removed.sort((a, b) => _compareIps((a['ip'] ?? '').toString(), (b['ip'] ?? '').toString()));

@@ -111,7 +111,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-v3.2.7}"
+          TAG="${GITHUB_REF_NAME:-v3.2.8}"
           dart pub get
           mkdir -p dist/assets
           dart compile exe bin/lankinetix.dart -o "dist/${{ matrix.exe }}"

@@ -1316,5 +1316,78 @@ SSID 1 : Studio
       expect(exportParsed.error, isNull);
       expect(exportParsed.currentOnly, isTrue);
     });
+
+    test('computeLanHostDiff reconciles extender proxy-MAC vs realHardwareMac without false added+removed', () {
+      const baseline = <Map<String, dynamic>>[
+        {
+          'ip': '192.168.0.49',
+          'mac': '02:0F:B5:0B:32:31',
+          'realHardwareMac': 'B4:62:2E:0B:32:31',
+          'hostname': 'card-reader-2',
+        },
+        {
+          'ip': '192.168.0.1',
+          'mac': 'C0:A3:6E:D1:B5:79',
+          'hostname': 'skyrouter',
+        },
+      ];
+      // Live scan sees the same extender proxy MAC at .49 without resolving realHardwareMac.
+      const liveSameIp = <Map<String, dynamic>>[
+        {
+          'ip': '192.168.0.49',
+          'mac': '02:0F:B5:0B:32:31',
+          'hostname': 'card-reader-2',
+        },
+        {
+          'ip': '192.168.0.1',
+          'mac': 'C0:A3:6E:D1:B5:79',
+          'hostname': 'skyrouter',
+        },
+      ];
+      final diffSame = computeLanHostDiff(baseline, liveSameIp);
+      expect(diffSame.added, isEmpty);
+      expect(diffSame.removed, isEmpty);
+      expect(diffSame.ipChanged, isEmpty);
+      expect(diffSame.unchangedCount, equals(2));
+
+      // Same proxy MAC moving to a new IP reports ipChanged (not added+removed).
+      const liveMovedIp = <Map<String, dynamic>>[
+        {
+          'ip': '192.168.0.55',
+          'mac': '02:0F:B5:0B:32:31',
+          'hostname': 'card-reader-2',
+        },
+        {
+          'ip': '192.168.0.1',
+          'mac': 'C0:A3:6E:D1:B5:79',
+          'hostname': 'skyrouter',
+        },
+      ];
+      final diffMoved = computeLanHostDiff(baseline, liveMovedIp);
+      expect(diffMoved.added, isEmpty);
+      expect(diffMoved.removed, isEmpty);
+      expect(diffMoved.ipChanged.length, equals(1));
+      expect(diffMoved.ipChanged.first.previousIp, equals('192.168.0.49'));
+      expect(diffMoved.ipChanged.first.currentIp, equals('192.168.0.55'));
+      expect(diffMoved.unchangedCount, equals(1));
+
+      // A genuinely different MAC at .49 is still flagged as removed + added.
+      const liveRogue = <Map<String, dynamic>>[
+        {
+          'ip': '192.168.0.49',
+          'mac': 'AA:BB:CC:DD:EE:FF',
+          'hostname': 'rogue',
+        },
+        {
+          'ip': '192.168.0.1',
+          'mac': 'C0:A3:6E:D1:B5:79',
+          'hostname': 'skyrouter',
+        },
+      ];
+      final diffRogue = computeLanHostDiff(baseline, liveRogue);
+      expect(diffRogue.added.length, equals(1));
+      expect(diffRogue.removed.length, equals(1));
+      expect(diffRogue.unchangedCount, equals(1));
+    });
   });
 }

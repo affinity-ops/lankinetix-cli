@@ -829,36 +829,45 @@ class BridgeHostEnricher {
     try {
       sock = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
       const payload = <int>[0x00];
-      for (int i = 1; i <= 254; i++) {
-        final targetIp = '$subnetPrefix.$i';
-        if (excluded.contains(targetIp)) continue;
-        try {
-          final written = sock.send(payload, InternetAddress(targetIp), 33434);
-          if (written > 0) {
-            packetsSent++;
-          } else {
+      bool aborted = false;
+      // Two paced passes across .1-.254 catch Wi-Fi DTIM-sleeping clients and
+      // BSD/macOS kernel ARP-queue drops without triggering flood drops.
+      for (int pass = 0; pass < 2 && !aborted; pass++) {
+        for (int i = 1; i <= 254; i++) {
+          final targetIp = '$subnetPrefix.$i';
+          if (excluded.contains(targetIp)) continue;
+          try {
+            final written = sock.send(payload, InternetAddress(targetIp), 33434);
+            if (written > 0) {
+              packetsSent++;
+            } else {
+              sendFailures++;
+            }
+          } on SocketException catch (e) {
             sendFailures++;
+            firstError ??= _formatSocketError(e);
+            if (_isLocalNetworkBlockedError(e)) {
+              permissionDeniedErrors++;
+            }
+            if ((packetsSent == 0 && (permissionDeniedErrors >= 16 || sendFailures >= 32)) ||
+                (permissionDeniedErrors >= 16 && packetsSent < 5)) {
+              aborted = true;
+              break;
+            }
           }
-        } on SocketException catch (e) {
-          sendFailures++;
-          firstError ??= _formatSocketError(e);
-          if (_isLocalNetworkBlockedError(e)) {
-            permissionDeniedErrors++;
-          }
-          if ((packetsSent == 0 && (permissionDeniedErrors >= 16 || sendFailures >= 32)) ||
-              (permissionDeniedErrors >= 16 && packetsSent < 5)) {
-            break;
+          if (i % 24 == 0) {
+            await Future<void>.delayed(const Duration(milliseconds: 15));
           }
         }
-        if (i % 32 == 0) {
-          await Future<void>.delayed(const Duration(milliseconds: 12));
+        if (pass == 0 && !aborted && packetsSent > 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
         }
       }
       final blockedByPermission = permissionDeniedErrors >= 16 && packetsSent < 5;
       if (packetsSent > 0 && !blockedByPermission) {
         _lastSweptPrefix = subnetPrefix;
         _lastArpWakeSweep = DateTime.now();
-        await Future<void>.delayed(const Duration(milliseconds: 450));
+        await Future<void>.delayed(const Duration(milliseconds: 550));
         return ArpWakeResult(
           attempted: true,
           succeeded: true,
