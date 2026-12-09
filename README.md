@@ -5,7 +5,7 @@
 [![LanKinetix MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/affinity-ops/lankinetix-cli)
 [![Version](https://img.shields.io/badge/CLI-v3.2.8-065F46?style=flat-square&labelColor=0F172A)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.2.8)
-[![MCP TDQS](https://img.shields.io/badge/MCP%20TDQS-4.7%2F5%20(Grade%20A)-065F46?style=flat-square&labelColor=0F172A)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
+[![MCP TDQS](https://img.shields.io/badge/MCP%20TDQS-Grade%20A-065F46?style=flat-square&labelColor=0F172A)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Read-Only MCP](https://img.shields.io/badge/MCP%20Tools-7%20Read--Only-075985?style=flat-square&labelColor=0F172A)](#local-read-only-mcp-server-lankinetix-mcp)
 [![Hardware Safe-Mode](https://img.shields.io/badge/Safe--Mode-EPOS%20%26%20Printers%20Protected-92400E?style=flat-square&labelColor=0F172A)](#why-lankinetix-cli)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-1E293B?style=flat-square&labelColor=0F172A)](LICENSE)
@@ -62,6 +62,8 @@ docker run --rm -i --network host ghcr.io/affinity-ops/lankinetix-cli:latest
 ```
 
 Unzip (keep `assets/` next to the executable) and run `./lankinetix --help` (or `.\lankinetix.exe --help` on Windows).
+
+> **macOS Gatekeeper Note:** The free standalone CLI `.zip` downloads are ad-hoc signed (not Apple notarized; Apple Developer ID notarization applies to the paid Desktop GUI `.dmg`). On macOS, **Homebrew (`brew install affinity-ops/tap/lankinetix`) is recommended** to avoid browser quarantine prompts; if you download a `.zip` directly in a browser, clear the quarantine attribute first (`xattr -d com.apple.quarantine ./lankinetix`).
 
 ---
 
@@ -190,5 +192,5 @@ dart compile exe bin/lankinetix.dart -o build/lankinetix
 
 ## License
 
-`lankinetix-cli` is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE).  
-You are free to audit, compile, run, and contribute to the CLI, L2 Bridge, and MCP server. Commercial proprietary redistribution requires a separate commercial licence from Patrick Matthews / ASAI (`info@lankinetix.com`).
+`lankinetix-cli` is licensed under the **GNU General Public License v3.0 (GPL-3.0-only)** — see [LICENSE](LICENSE).  
+You are free to use, audit, compile, modify, and redistribute (including commercially) under the terms of the GPL-3.0, including its source-disclosure and copyleft obligations. Integrating or redistributing this code inside a closed-source / proprietary product **without** complying with GPL-3.0 requires a separate commercial licence from Patrick Matthews / ASAI (`info@lankinetix.com`).
