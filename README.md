@@ -12,9 +12,10 @@
 
 **Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.8`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
 
-[Download 5-OS Binaries (v3.2.8)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [App Screenshots](#see-the-full-visual-apps) • [Upgrade & Pricing](#upgrade-to-the-full-native-apps) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
+[Download 5-OS Binaries (v3.2.8)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Get Android App on Google Play ↗](https://play.google.com/store/apps/details?id=com.asai.lankinetix&listing=homelab) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [Free OUI & Subnet Tools](https://lankinetix.com/oui-lookup.html) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
 
 > **Zero cloud accounts. Zero developer telemetry. Zero subscriptions for solo users.**  
+> Audited & indexed on [Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli) (Glama Grade A • AAB) — 100% local `stdio`, strictly read-only, zero cloud relays, Hardware Safe-Mode enforced.  
 > Engineered by Patrick Matthews • [ASAI (Affinity Smart AI)](https://affinitysmartai.co.uk) • [lankinetix.com](https://lankinetix.com)
 
 ---
@@ -148,7 +149,7 @@ The CLI, Companion L2 Bridge (`:8787`), and MCP server in this repo are **free f
 | Edition | Price | Get Started |
 | :--- | :--- | :--- |
 | **1. CLI, L2 Bridge & MCP** *(this repo)* | **£0 forever** | [Download 5-OS Binaries](https://github.com/affinity-ops/lankinetix-cli/releases) |
-| **2. Android Standard & Mobile Pro** | **Free app** + optional **one-time Pro unlock** | [Join Android Closed Beta](https://lankinetix.com/beta.html) |
+| **2. Android Standard & Mobile Pro** *(Live v2.4.7)* | **Free app** + optional **one-time Pro unlock** | [**Get on Google Play ↗**](https://play.google.com/store/apps/details?id=com.asai.lankinetix&listing=homelab) |
 | **3. LanKinetix Desktop Edition** *(1 Seat)* | **£29 one-time** *(perpetual)* | [**Buy Desktop (£29) →**](https://buy.polar.sh/polar_cl_jJy3CPW80rMxGuF543bfPBn3HZLiSAsZFcznX0PNM4q) |
 | **4. LanKinetix Commercial** *(3 Techs)* | **£149 / year** | [**Buy Commercial (£149/yr) →**](https://buy.polar.sh/polar_cl_z4L6afvfXhnD8bwj3Q293pwVU0eDAySZYjN5W3mUCE0) |
 
@@ -157,7 +158,7 @@ The CLI, Companion L2 Bridge (`:8787`), and MCP server in this repo are **free f
 #### Android Standard (`£0`) & Mobile Pro *(One-Time Google Play Unlock)*
 - **Free Standard:** Unlimited `/24` sweeps, 2D topology, Hardware Safe-Mode, WAN & Local LAN Speedometer, Ping, Traceroute (auto Double-NAT / CGNAT detection), DNS lookup, Wake-on-LAN, and **free QR pairing to this CLI Bridge (`:8787`)**.
 - **Mobile Pro** *(live localized Google Play pricing)*: Adds 3D Multi-Subnet Orbit, Global Regulatory 2.4/5/6 GHz Wi-Fi 7 Channel Equalizer, 1 Hz 24-zone Walk-Test, Architectural Floorplan Heatmaps, DNS Leak/Pi-hole Auditor, Critical Host Watchdog + Webhooks, ARP & Evil Twin radar, Smart Banner Grabber, ONVIF/RTSP cameras, and 2.4 GHz BLE Proximity Homing.
-- **[Join the Android Closed Beta →](https://lankinetix.com/beta.html)**
+- **[Get LanKinetix Free on Google Play (Homelab Edition) ↗](https://play.google.com/store/apps/details?id=com.asai.lankinetix&listing=homelab)** *(iOS & iPadOS `v2.4.7` submitted to Apple App Review)*
 
 #### LanKinetix Desktop Edition — **£29 One-Time (1 Seat, Perpetual)**
 - Built for homelabbers, sysadmins, and prosumers leaving cloud subscriptions behind.
@@ -171,6 +172,7 @@ The CLI, Companion L2 Bridge (`:8787`), and MCP server in this repo are **free f
 - **Availability:** Apple-notarized **macOS Universal (`arm64` + `x86_64`) `.dmg`**, **Windows `x64`**, and **Linux `x64` (`.deb` & `.tar.gz`)** downloads are **live now** and included in your paid licence.
 - **[Buy Commercial (£149/yr) via Polar →](https://buy.polar.sh/polar_cl_z4L6afvfXhnD8bwj3Q293pwVU0eDAySZYjN5W3mUCE0)** &nbsp;•&nbsp; [**View Live Sample A4 Handover PDF →**](https://lankinetix.com/sample-audit-report.html) &nbsp;•&nbsp; [For Installers & MSPs](https://lankinetix.com/for-installers.html)
 
+> **Free Browser Tools on lankinetix.com:** [59,592+ IEEE MAC / OUI Lookup](https://lankinetix.com/oui-lookup.html) • [A–Z Hardware Vendor Directory (205 Brands)](https://lankinetix.com/oui/vendors) • [IPv4 Subnet / CIDR & UK/US Wi-Fi Channel Planner](https://lankinetix.com/subnet-wifi-planner.html)  
 > **14-Day Refund Window & 100% Offline Activation:** Checkout is handled by **Polar** (Merchant of Record with automatic VAT invoices). Download your Desktop binaries immediately after checkout; your signed **`LK1-...` Ed25519 licence key** arrives by email within about a minute and verifies **100% offline** with no cloud accounts or remote licence check-ins.
 
 ---
