@@ -457,10 +457,10 @@ class CommercialAuditReportBuilder {
   }
 
   static String _resolveWalkVerdict(Map<String, dynamic> wp) {
-    final raw = (wp['verdict'] ?? '').toString().trim();
-    if (raw.isNotEmpty) return raw;
     final rssi = _safeInt(wp['rssiDbm']) ?? 0;
     if (rssi >= 0) return 'UNKNOWN (RSSI not measured)';
+    final raw = (wp['verdict'] ?? '').toString().trim();
+    if (raw.isNotEmpty) return raw;
     if (rssi >= -60) return 'PASS (Optimal Coverage)';
     if (rssi >= -70) return 'GOOD (Reliable Coverage)';
     if (rssi >= -78) return 'MARGINAL (Consider Extender / Mesh)';

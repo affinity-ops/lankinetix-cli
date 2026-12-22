@@ -813,7 +813,9 @@ class BridgeHostEnricher {
     String subnetPrefix, {
     Set<String> excludeIps = const {},
   }) async {
-    if (subnetPrefix.isEmpty || subnetPrefix.startsWith('127.')) {
+    if (subnetPrefix.isEmpty ||
+        subnetPrefix.startsWith('127.') ||
+        !Ipv4.isLanAddress('$subnetPrefix.1')) {
       return const ArpWakeResult.skipped();
     }
     if (_lastSweptPrefix == subnetPrefix &&
@@ -1225,29 +1227,29 @@ class BridgeHostEnricher {
       String extraNote = base.extraForensicNote;
 
       // Peer-correlation OUI unmasking ONLY for downstream proxy-masked clients behind
-      // an L2 extender (never for direct randomized-MAC phones/laptops).
+      // an L2 extender with a specific non-generic device stem match (never for generic
+      // stems like camera/phone/pc or bare port collisions).
       if (realMac.isEmpty &&
           isBridgedViaExtender &&
           !isL2Parent &&
           isProxyGroupMac(mac, arpTable.values) &&
           mac.length == 17) {
+        const genericStems = <String>{
+          'host', 'pc', 'desktop', 'laptop', 'phone', 'iphone', 'android',
+          'ipad', 'tablet', 'camera', 'cam', 'tv', 'printer', 'router', 'ap', 'node', 'device',
+        };
         final stem = normalizeHostnameStem(hostname);
-        final fourthByte = mac.substring(9, 11);
-        for (final peer in hosts) {
-          if (peer.ip == h.ip) continue;
-          final peerMac = Ipv4.normalizeMac(peer.mac);
-          if (peerMac.length != 17 || Ipv4.isLocallyAdministeredMac(peerMac)) continue;
-          final peerInfo = enrichments[peer.ip];
-          final peerStem = normalizeHostnameStem(peerInfo?.hostname ?? '');
-          final stemMatches = stem.isNotEmpty && peerStem == stem;
-          final fourthByteAndPortMatches = peerMac.substring(9, 11) == fourthByte &&
-              base.openPorts.isNotEmpty &&
-              peerInfo != null &&
-              peerInfo.openPorts.isNotEmpty &&
-              base.openPorts.join(',') == peerInfo.openPorts.join(',');
-          if (stemMatches || fourthByteAndPortMatches) {
-            realMac = '${peerMac.substring(0, 8)}:${mac.substring(9)}';
-            break;
+        if (stem.length >= 4 && !genericStems.contains(stem)) {
+          for (final peer in hosts) {
+            if (peer.ip == h.ip) continue;
+            final peerMac = Ipv4.normalizeMac(peer.mac);
+            if (peerMac.length != 17 || Ipv4.isLocallyAdministeredMac(peerMac)) continue;
+            final peerInfo = enrichments[peer.ip];
+            final peerStem = normalizeHostnameStem(peerInfo?.hostname ?? '');
+            if (peerStem == stem) {
+              realMac = '${peerMac.substring(0, 8)}:${mac.substring(9)}';
+              break;
+            }
           }
         }
       }
@@ -1319,11 +1321,8 @@ class BridgeHostEnricher {
           vendor = '';
         }
         if (!linkType.contains('via ')) {
-          if (base.latencyMs > 0 && base.latencyMs <= 20.0 && !isCardReader) {
-            linkType = 'RJ45 Ethernet via $pLabel';
-          } else {
-            linkType = 'Wi-Fi via $pLabel';
-          }
+          // Do not guess RJ45 Ethernet solely from <=20ms latency (modern Wi-Fi routinely achieves 2–15ms).
+          linkType = 'Bridged via $pLabel';
         }
       }
 
@@ -1581,8 +1580,19 @@ class BridgeHostEnricher {
     String realHardwareMac = '';
     String extraNote = '';
     List<L2AttachedClient> l2AttachedClients = const [];
-    final bool isSensitiveHw =
+    bool isSensitiveHw =
         isSensitivePrinterOrPosLabel(vendor) || isSensitivePrinterOrPosLabel(hostname);
+
+    void recheckSensitiveFromMetadata() {
+      if (isSensitiveHw) return;
+      if (isSensitivePrinterOrPosLabel(title) ||
+          isSensitivePrinterOrPosLabel(server) ||
+          isSensitivePrinterOrPosLabel(upnpFriendly) ||
+          isSensitivePrinterOrPosLabel(upnpModel) ||
+          isSensitivePrinterOrPosLabel(upnpManufacturer)) {
+        isSensitiveHw = true;
+      }
+    }
 
     // 1. Set-Top Box JSON system info (:9006/as/system/information)
     if (_tcpProbeOverride == null && !isSensitiveHw && openPorts.contains(9006)) {
@@ -1675,6 +1685,8 @@ class BridgeHostEnricher {
           if (cleanedMeta.isNotEmpty) upnpModel = cleanedMeta;
         }
       }
+      // Re-check Hardware Safe-Mode after GET / HTTP metadata before firing any secondary probes.
+      recheckSensitiveFromMetadata();
       if (!isSensitiveHw &&
           (res.body.contains('login.html') ||
               res.body.contains('currentsetting.htm') ||

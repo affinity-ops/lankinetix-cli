@@ -1,18 +1,18 @@
-[![LanKinetix — Local-First Network Intelligence, Hardware Safe-Mode & Zero Cloud Tracking](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/feature_graphic_1024x500.png)](https://lankinetix.com)
+[![LanKinetix — Local-First Network Intelligence, Hardware Safe-Mode & Zero Cloud Tracking](https://lankinetix.com/assets/screenshots/feature_graphic_1024x500.png)](https://lankinetix.com)
 
 # LanKinetix CLI, L2 Desktop Bridge & Local MCP Server
 
 [![LanKinetix MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/affinity-ops/lankinetix-cli)
-[![Version](https://img.shields.io/badge/CLI-v3.2.8-065F46?style=flat-square&labelColor=0F172A)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.2.8)
+[![Version](https://img.shields.io/badge/CLI-v3.2.9-065F46?style=flat-square&labelColor=0F172A)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.2.9)
 [![MCP TDQS](https://img.shields.io/badge/MCP%20TDQS-Grade%20A-065F46?style=flat-square&labelColor=0F172A)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Read-Only MCP](https://img.shields.io/badge/MCP%20Tools-7%20Read--Only-075985?style=flat-square&labelColor=0F172A)](#local-read-only-mcp-server-lankinetix-mcp)
 [![Hardware Safe-Mode](https://img.shields.io/badge/Safe--Mode-EPOS%20%26%20Printers%20Protected-92400E?style=flat-square&labelColor=0F172A)](#why-lankinetix-cli)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-1E293B?style=flat-square&labelColor=0F172A)](LICENSE)
 
-**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.8`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
+**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.9`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
 
-[Download 5-OS Binaries (v3.2.8)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Get Android App on Google Play ↗](https://play.google.com/store/apps/details?id=com.asai.lankinetix&listing=homelab) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [Free OUI & Subnet Tools](https://lankinetix.com/oui-lookup.html) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
+[Download 5-OS Binaries (v3.2.9)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Get Android App on Google Play ↗](https://play.google.com/store/apps/details?id=com.asai.lankinetix&listing=homelab) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [Free OUI & Subnet Tools](https://lankinetix.com/oui-lookup.html) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
 
 > **Zero cloud accounts. Zero developer telemetry. Zero subscriptions for solo users.**  
 > Audited & indexed on [Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli) (Glama Grade A • AAB) — 100% local `stdio`, strictly read-only, zero cloud relays, Hardware Safe-Mode enforced.  
@@ -46,15 +46,15 @@ lankinetix --bridge
 
 ## Pre-Compiled Native Binaries (Windows, Raspberry Pi & Direct Downloads)
 
-Or download ready-to-run `v3.2.8` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
+Or download ready-to-run `v3.2.9` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
 
 | Platform | Archive |
 | :--- | :--- |
-| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.8-macos-arm64.zip` |
-| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.8-macos-x86_64.zip` |
-| **Windows (`x64`)** | `lankinetix-cli-v3.2.8-windows-x64.zip` |
-| **Linux (`x64`)** | `lankinetix-cli-v3.2.8-linux-x64.zip` |
-| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.8-linux-arm64.zip` |
+| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.9-macos-arm64.zip` |
+| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.9-macos-x86_64.zip` |
+| **Windows (`x64`)** | `lankinetix-cli-v3.2.9-windows-x64.zip` |
+| **Linux (`x64`)** | `lankinetix-cli-v3.2.9-linux-x64.zip` |
+| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.9-linux-arm64.zip` |
 
 Or run the read-only MCP server via Docker (`ghcr.io/affinity-ops/lankinetix-cli:latest`, using `--network host` on Linux for live host ARP visibility):
 
@@ -136,9 +136,9 @@ This free CLI & Bridge pairs seamlessly with the full **LanKinetix Desktop** and
 
 | **3D & 2D Multi-Tier L2 Topology** | **2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer** |
 | :---: | :---: |
-| [![LanKinetix 3D & 2D Multi-Tier L2 Network Topology](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/tablet_01_topology_split_deck_1920x1080.png)](https://lankinetix.com/features.html)<br>*Gateway → Switch → Safe-Mode Receipt Printer & EPOS* | [![LanKinetix 2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/rf-spectrum.png)](https://lankinetix.com/features.html)<br>*Regulatory domains & optimal channel recommendation* |
+| [![LanKinetix 3D & 2D Multi-Tier L2 Network Topology](https://lankinetix.com/assets/screenshots/tablet_01_topology_split_deck_1920x1080.png)](https://lankinetix.com/features.html)<br>*Gateway → Switch → Safe-Mode Receipt Printer & EPOS* | [![LanKinetix 2.4 / 5 / 6 GHz Wi-Fi Channel Equalizer](https://lankinetix.com/assets/screenshots/rf-spectrum.png)](https://lankinetix.com/features.html)<br>*Regulatory domains & optimal channel recommendation* |
 | **1 Hz Wi-Fi Walk-Test & Dead-Spot Logger** | **JSON Pipeline, Home Assistant & Handover PDFs** |
-| [![LanKinetix Live 1 Hz Wi-Fi Walk-Test Gauge](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/tablet_02_walk_test_survey_1920x1080.png)](https://lankinetix.com/features.html)<br>*24-zone room survey & AP roaming counter* | [![LanKinetix JSON Pipeline & Handover PDF Export](https://raw.githubusercontent.com/affinity-ops/lankinetix-cli/main/docs/images/desktop-bridge.png)](https://lankinetix.com/sample-audit-report.html)<br>*Click to view a live A4 handover report* |
+| [![LanKinetix Live 1 Hz Wi-Fi Walk-Test Gauge](https://lankinetix.com/assets/screenshots/tablet_02_walk_test_survey_1920x1080.png)](https://lankinetix.com/features.html)<br>*24-zone room survey & AP roaming counter* | [![LanKinetix JSON Pipeline & Handover PDF Export](https://lankinetix.com/assets/screenshots/desktop-bridge.png)](https://lankinetix.com/sample-audit-report.html)<br>*Click to view a live A4 handover report* |
 
 ---
 

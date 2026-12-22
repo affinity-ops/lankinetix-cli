@@ -246,6 +246,7 @@ class BridgeServer {
   Future<void>? _snapshotInflight;
   GatewayInfo _gateway = GatewayInfo.none;
   DateTime _gatewayAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastForcedArpRefresh = DateTime.fromMillisecondsSinceEpoch(0);
 
   WifiScanResult? _wifi;
   Future<WifiScanResult>? _wifiInflight;
@@ -839,7 +840,13 @@ class BridgeServer {
           'surveyWaypointCount': _survey.waypointCount,
         });
       case BridgeProtocol.pathArp:
-        if (_snapshot == null) await _refreshSnapshot();
+        final forceRefresh = req.uri.queryParameters['refresh'] == '1';
+        final now = DateTime.now();
+        final cooldownOk = now.difference(_lastForcedArpRefresh) >= const Duration(seconds: 1);
+        if (_snapshot == null || (forceRefresh && cooldownOk)) {
+          if (forceRefresh) _lastForcedArpRefresh = now;
+          await _refreshSnapshot();
+        }
         return _send(req, HttpStatus.ok, latestSnapshot);
       case BridgeProtocol.pathWifi:
         final cached = _wifi;
