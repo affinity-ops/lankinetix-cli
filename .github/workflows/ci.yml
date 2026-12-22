@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-15, windows-latest]
+        os: [ubuntu-latest, macos-15-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -72,10 +72,14 @@ jobs:
           IMAGE="ghcr.io/affinity-ops/lankinetix-cli"
           docker tag lankinetix-cli:ci "${IMAGE}:latest"
           docker push "${IMAGE}:latest"
+          PUB_VER="$(awk '/^version:/{print $2; exit}' pubspec.yaml | tr -d '[:space:]')"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
             docker tag lankinetix-cli:ci "${IMAGE}:${VER}"
             docker push "${IMAGE}:${VER}"
+          elif [[ -n "${PUB_VER}" ]]; then
+            docker tag lankinetix-cli:ci "${IMAGE}:${PUB_VER}"
+            docker push "${IMAGE}:${PUB_VER}"
           fi
 
   build_cli_binaries:
@@ -129,6 +133,7 @@ jobs:
         with:
           name: lankinetix-cli-${{ matrix.target }}
           path: lankinetix-cli-*-${{ matrix.target }}.zip
+          retention-days: 3
 
   publish_release:
     name: Publish GitHub Release & SHA256SUMS
@@ -151,7 +156,12 @@ jobs:
           cd release-artifacts
           sha256sum lankinetix-cli-${TAG}-*.zip > "lankinetix-cli-${TAG}-SHA256SUMS.txt"
           cat "lankinetix-cli-${TAG}-SHA256SUMS.txt"
-          gh release create "${TAG}" lankinetix-cli-${TAG}-*.zip "lankinetix-cli-${TAG}-SHA256SUMS.txt" \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "LanKinetix CLI ${TAG} (5 Native OS Binaries + L2 Bridge + Branded Read-Only MCP)" \
-            --notes "Pre-compiled native binaries for macOS (Apple Silicon & Intel), Windows x64, Linux x64, and Raspberry Pi (Linux ARM64) with verifiable SHA256SUMS.txt, plus OCI Docker image \`ghcr.io/affinity-ops/lankinetix-cli:${TAG#v}\`. Includes permanent Hardware Safe-Mode (TCP 8080, 8081, 9100–9102 quarantined), dual-stack IPv4 ARP + IPv6 neighbor discovery, Companion L2 Bridge (:8787), and local read-only MCP server (\`lankinetix mcp\`) with stderr ASCII radar banner, read-only tool annotations, and 3 built-in slash prompts. Full Desktop (£29) & Commercial 3-Tech (£149/yr) GUI apps at https://lankinetix.com."
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" lankinetix-cli-${TAG}-*.zip "lankinetix-cli-${TAG}-SHA256SUMS.txt" \
+              --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${TAG}" lankinetix-cli-${TAG}-*.zip "lankinetix-cli-${TAG}-SHA256SUMS.txt" \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "LanKinetix CLI ${TAG} (5 Native OS Binaries + L2 Bridge + Branded Read-Only MCP)" \
+              --notes "Pre-compiled native binaries for macOS (Apple Silicon & Intel), Windows x64, Linux x64, and Raspberry Pi (Linux ARM64) with verifiable SHA256SUMS.txt, plus OCI Docker image \`ghcr.io/affinity-ops/lankinetix-cli:${TAG#v}\`. Includes permanent Hardware Safe-Mode (TCP 8080, 8081, 9100–9102 quarantined), dual-stack IPv4 ARP + IPv6 neighbor discovery, Companion L2 Bridge (:8787), and local read-only MCP server (\`lankinetix mcp\`) with stderr ASCII radar banner, read-only tool annotations, and 3 built-in slash prompts. Full Desktop (£29) & Commercial 3-Tech (£149/yr) GUI apps at https://lankinetix.com."
+          fi
