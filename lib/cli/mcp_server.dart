@@ -21,6 +21,7 @@ import '../bridge/terminal_output.dart';
 import '../shared/bridge_protocol.dart';
 import '../shared/commercial_audit_report.dart';
 import '../shared/ipv4.dart';
+import '../shared/safe_mode_catalog.dart';
 import 'standalone_cli.dart' show computeLanHostDiff;
 
 class McpInvalidParamsException implements Exception {
@@ -141,8 +142,32 @@ class DefaultCliMcpBackend implements McpLanBackend {
         int ipv6NeighborCount,
         ArpWakeResult arpWake,
         bool enrichmentTimedOut,
-      })> _discoverLiveSubnet() async {
+      })> _discoverLiveSubnet({
+    void Function(Map<String, dynamic> progress)? onProgress,
+  }) async {
     final stopwatch = Stopwatch()..start();
+    void emit(
+      String stage, {
+      required int percent,
+      int hostsDiscovered = 0,
+      int hostsEnriched = 0,
+      int safeModeCount = 0,
+      int ipv6Count = 0,
+      String latestHost = '',
+    }) {
+      onProgress?.call(<String, dynamic>{
+        'stage': stage,
+        'percent': percent.clamp(0, 100),
+        'hostsDiscovered': hostsDiscovered,
+        'hostsEnriched': hostsEnriched,
+        'safeModeCount': safeModeCount,
+        'ipv6Count': ipv6Count,
+        'latestHost': latestHost,
+        'elapsedMs': stopwatch.elapsedMilliseconds,
+      });
+    }
+
+    emit('Preparing local subnet context…', percent: 8);
     final oui = await _ensureOui();
     final lanIf = await interfaceDetector();
     final gw = await gatewayResolver.resolve();
@@ -154,6 +179,12 @@ class DefaultCliMcpBackend implements McpLanBackend {
     // matching `lankinetix scan`, while scraping the gateway's attached-devices table in parallel.
     ArpWakeResult arpWake = const ArpWakeResult.skipped();
     if (enrichHosts) {
+      emit(
+        prefix.isNotEmpty
+            ? 'Sweeping $prefix.0/24 ARP cache (Safe-Mode active)…'
+            : 'Sweeping local subnet ARP cache (Safe-Mode active)…',
+        percent: 18,
+      );
       final wakeFuture = prefix.isNotEmpty
           ? enricher.wakeSubnetArpCache(prefix, excludeIps: localIps).timeout(
                 const Duration(seconds: 6),
@@ -175,6 +206,7 @@ class DefaultCliMcpBackend implements McpLanBackend {
       arpWake = preRead[0] as ArpWakeResult;
     }
 
+    emit('Reading OS kernel L2 ARP & IPv6 neighbour tables…', percent: 30);
     final tableReads = await Future.wait<Object?>(<Future<Object?>>[
       arpReader.read().timeout(const Duration(seconds: 6), onTimeout: () => const <ArpEntry>[]),
       ipv6Reader.read().timeout(const Duration(seconds: 5), onTimeout: () => const <Ipv6NeighborEntry>[]),
@@ -193,6 +225,15 @@ class DefaultCliMcpBackend implements McpLanBackend {
     final reportableIpv6 = rawIpv6.where((e) => isReportableIpv6Neighbor(e.ip, e.mac)).toList();
     final ipv6ByMac = groupIpv6ByMac(reportableIpv6);
 
+    int enrichedDone = 0;
+    int liveSafeCount = 0;
+    emit(
+      entries.isEmpty ? 'No peer hosts found in ARP cache…' : 'Enriching ${entries.length} discovered hosts…',
+      percent: 38,
+      hostsDiscovered: entries.length,
+      ipv6Count: reportableIpv6.length,
+    );
+
     final enrichments = <String, BridgeHostEnrichment>{};
     bool enrichmentTimedOut = false;
     if (enrichHosts && entries.isNotEmpty) {
@@ -201,7 +242,27 @@ class DefaultCliMcpBackend implements McpLanBackend {
             entries,
             allArpByIp,
             vendorLookup: oui.lookup,
-            onHostEnriched: (e, enriched) => enrichments[e.ip] = enriched,
+            onHostEnriched: (e, enriched) {
+              enrichments[e.ip] = enriched;
+              enrichedDone++;
+              final vendor = oui.lookup(enriched.realHardwareMac.isNotEmpty ? enriched.realHardwareMac : e.mac);
+              final isApple = vendor.toLowerCase().contains('apple');
+              final isSafe = SafeModeCatalog.matchesDedicatedVendor(vendor) ||
+                  (!isApple &&
+                      (SafeModeCatalog.isSensitiveBridgeLabel(enriched.hostname) ||
+                          SafeModeCatalog.isSensitiveBridgeLabel(enriched.upnpFriendlyName)));
+              if (isSafe) liveSafeCount++;
+              final pct = 38 + ((enrichedDone * 54) ~/ entries.length);
+              emit(
+                'Enriching hosts & verifying Hardware Safe-Mode…',
+                percent: pct,
+                hostsDiscovered: entries.length,
+                hostsEnriched: enrichedDone,
+                safeModeCount: liveSafeCount,
+                ipv6Count: reportableIpv6.length,
+                latestHost: vendor.isNotEmpty ? '${e.ip} · $vendor' : e.ip,
+              );
+            },
           )
           .timeout(
             enrichmentTimeout,
@@ -211,6 +272,15 @@ class DefaultCliMcpBackend implements McpLanBackend {
             },
           );
     }
+
+    emit(
+      'Reconciling L2 topology & diff timeline…',
+      percent: 96,
+      hostsDiscovered: entries.length,
+      hostsEnriched: enrichedDone,
+      safeModeCount: liveSafeCount,
+      ipv6Count: reportableIpv6.length,
+    );
 
     final reconciled = BridgeHostEnricher.reconcileLanArchitecture(
       hosts: entries,
@@ -305,9 +375,10 @@ class DefaultCliMcpBackend implements McpLanBackend {
     };
   }
 
-  @override
-  Future<Map<String, dynamic>> scanSubnet() async {
-    final live = await _discoverLiveSubnet();
+  Future<Map<String, dynamic>> scanSubnetWithProgress({
+    void Function(Map<String, dynamic> progress)? onProgress,
+  }) async {
+    final live = await _discoverLiveSubnet(onProgress: onProgress);
     return <String, dynamic>{
       'readOnly': true,
       'subnetCidr': live.snapshot.subnetCidr,
@@ -325,6 +396,9 @@ class DefaultCliMcpBackend implements McpLanBackend {
       'hosts': live.snapshot.hosts,
     };
   }
+
+  @override
+  Future<Map<String, dynamic>> scanSubnet() => scanSubnetWithProgress();
 
   @override
   Future<Map<String, dynamic>> scanWifi() async {
@@ -549,7 +623,7 @@ class LanKinetixMcpServer {
   };
   static const String serverName = 'lankinetix-local-mcp';
   static const String serverTitle = 'LanKinetix Local LAN & Wi-Fi Auditor (ASAI)';
-  static const String serverVersion = '3.2.9';
+  static const String serverVersion = '3.3.0';
   static const String websiteUrl = 'https://lankinetix.com';
   static const String poweredByTag = 'LanKinetix Local MCP v$serverVersion • ASAI ($websiteUrl)';
 

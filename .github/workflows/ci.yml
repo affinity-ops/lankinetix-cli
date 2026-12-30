@@ -28,16 +28,24 @@ jobs:
       - run: dart analyze
       - run: dart test
 
-  docker_verify_and_publish:
-    name: Verify & Publish OCI Container (GHCR)
+  docker_build_and_test:
+    name: Build & Smoke-Test OCI Container (${{ matrix.arch }})
     needs: analyze_and_test
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            os: ubuntu-latest
+          - arch: arm64
+            os: ubuntu-24.04-arm
+    runs-on: ${{ matrix.os }}
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - name: Build Docker image
+      - name: Build native Docker image (${{ matrix.arch }})
         run: docker build -t lankinetix-cli:ci .
       - name: Smoke-test MCP server inside container
         run: |
@@ -58,6 +66,33 @@ jobs:
           echo "$OUT" | grep -q "outputSchema"
           echo "$OUT" | grep -q "lan_security_audit"
           echo "$OUT" | grep -q "Apple, Inc."
+      - name: Smoke-test hardened self-hosted Web UI inside read-only container
+        run: |
+          set -euo pipefail
+          docker volume create lk_web_ci_data >/dev/null
+          trap 'docker rm -f lk-web-test >/dev/null 2>&1 || true; docker volume rm lk_web_ci_data >/dev/null 2>&1 || true' EXIT
+          docker run -d --name lk-web-test \
+            --read-only \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            --tmpfs /tmp:noexec,nosuid,size=16m \
+            -p 127.0.0.1:18788:18788 \
+            -p 127.0.0.1:18787:8787 \
+            -v lk_web_ci_data:/home/lankinetix/.config/lankinetix \
+            -e LANKINETIX_WEB_PASS="CiSmokeTestPassword1234!" \
+            lankinetix-cli:ci web --bind 0.0.0.0 --port 18788 --interval 0 --with-bridge
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:18788/ >/tmp/web_index.html 2>/dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+          docker logs lk-web-test
+          grep -q "LanKinetix" /tmp/web_index.html
+          curl -sI http://127.0.0.1:18788/ | grep -qi "content-security-policy:"
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:18788/api/web/state)
+          echo "Unauthenticated /api/web/state HTTP status: ${CODE}"
+          test "${CODE}" = "401"
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push'
         uses: docker/login-action@v3
@@ -65,22 +100,57 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push OCI image to GHCR
+      - name: Push per-architecture OCI image to GHCR
         if: github.event_name == 'push'
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           IMAGE="ghcr.io/affinity-ops/lankinetix-cli"
-          docker tag lankinetix-cli:ci "${IMAGE}:latest"
-          docker push "${IMAGE}:latest"
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          docker tag lankinetix-cli:ci "${IMAGE}:sha-${SHORT_SHA}-${ARCH}"
+          docker push "${IMAGE}:sha-${SHORT_SHA}-${ARCH}"
+
+  docker_publish_manifest:
+    name: Publish Multi-Arch OCI Manifest (amd64 + arm64)
+    needs: docker_build_and_test
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Create & push multi-arch manifest (:latest & :version)
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/affinity-ops/lankinetix-cli"
+          SHORT_SHA="${GITHUB_SHA:0:12}"
           PUB_VER="$(awk '/^version:/{print $2; exit}' pubspec.yaml | tr -d '[:space:]')"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
-            docker tag lankinetix-cli:ci "${IMAGE}:${VER}"
-            docker push "${IMAGE}:${VER}"
-          elif [[ -n "${PUB_VER}" ]]; then
-            docker tag lankinetix-cli:ci "${IMAGE}:${PUB_VER}"
-            docker push "${IMAGE}:${PUB_VER}"
+          else
+            VER="${PUB_VER}"
           fi
+          if [[ -n "${VER}" ]]; then
+            docker buildx imagetools create \
+              -t "${IMAGE}:latest" \
+              -t "${IMAGE}:${VER}" \
+              "${IMAGE}:sha-${SHORT_SHA}-amd64" \
+              "${IMAGE}:sha-${SHORT_SHA}-arm64"
+          else
+            docker buildx imagetools create \
+              -t "${IMAGE}:latest" \
+              "${IMAGE}:sha-${SHORT_SHA}-amd64" \
+              "${IMAGE}:sha-${SHORT_SHA}-arm64"
+          fi
+          docker buildx imagetools inspect "${IMAGE}:latest"
 
   build_cli_binaries:
     name: Build Native CLI (${{ matrix.target }})
@@ -115,7 +185,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          TAG="${GITHUB_REF_NAME:-v3.2.9}"
+          TAG="${GITHUB_REF_NAME:-v3.3.0}"
           dart pub get
           mkdir -p dist/assets
           dart compile exe bin/lankinetix.dart -o "dist/${{ matrix.exe }}"
@@ -137,7 +207,7 @@ jobs:
 
   publish_release:
     name: Publish GitHub Release & SHA256SUMS
-    needs: [build_cli_binaries, docker_verify_and_publish]
+    needs: [build_cli_binaries, docker_publish_manifest]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -162,6 +232,6 @@ jobs:
           else
             gh release create "${TAG}" lankinetix-cli-${TAG}-*.zip "lankinetix-cli-${TAG}-SHA256SUMS.txt" \
               --repo "${GITHUB_REPOSITORY}" \
-              --title "LanKinetix CLI ${TAG} (5 Native OS Binaries + L2 Bridge + Branded Read-Only MCP)" \
-              --notes "Pre-compiled native binaries for macOS (Apple Silicon & Intel), Windows x64, Linux x64, and Raspberry Pi (Linux ARM64) with verifiable SHA256SUMS.txt, plus OCI Docker image \`ghcr.io/affinity-ops/lankinetix-cli:${TAG#v}\`. Includes permanent Hardware Safe-Mode (TCP 8080, 8081, 9100–9102 quarantined), dual-stack IPv4 ARP + IPv6 neighbor discovery, Companion L2 Bridge (:8787), and local read-only MCP server (\`lankinetix mcp\`) with stderr ASCII radar banner, read-only tool annotations, and 3 built-in slash prompts. Full Desktop (£29) & Commercial 3-Tech (£149/yr) GUI apps at https://lankinetix.com."
+              --title "LanKinetix CLI ${TAG} (Self-Hosted Docker Web UI + Multi-Arch amd64/arm64 + 5 Native OS Binaries + Read-Only MCP)" \
+              --notes "Pre-compiled native binaries for macOS (Apple Silicon & Intel), Windows x64, Linux x64, and Raspberry Pi (Linux ARM64) with verifiable SHA256SUMS.txt, plus multi-arch OCI Docker image \`ghcr.io/affinity-ops/lankinetix-cli:${TAG#v}\` (\`linux/amd64\` & \`linux/arm64\`). New in ${TAG}: hardened self-hosted Docker Web UI (\`lankinetix web\`) with live foreground radar scan modal, click-to-inspect read-only host details, join/leave/IP-drift timeline, in-app PBKDF2 password setup (\`web_auth.json\` mode 0600), strict CSP, read-only rootfs compatibility, and optional \`:8787\` mobile QR bridge pairing (\`--with-bridge\`). Full guide & hardened Compose YAML at https://lankinetix.com/docker-web-ui.html."
           fi

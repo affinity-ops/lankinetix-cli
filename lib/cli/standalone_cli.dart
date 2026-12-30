@@ -14,16 +14,19 @@ import 'dart:typed_data';
 
 import '../bridge/bridge_cli.dart';
 import '../bridge/bridge_credentials.dart';
+import '../bridge/bridge_server.dart';
 import '../bridge/platform_parsers.dart';
 import '../bridge/site_survey_store.dart';
 import '../bridge/system_probes.dart';
 import '../bridge/terminal_output.dart';
+import '../shared/bridge_protocol.dart';
 import '../shared/commercial_audit_report.dart';
 import '../shared/floorplan_heatmap.dart';
 import '../shared/ipv4.dart';
+import '../web/web_dashboard_server.dart';
 import 'mcp_server.dart';
 
-const String _cliVersion = '3.2.9';
+const String _cliVersion = '3.3.0';
 
 const String _cliUsage = '''
 LanKinetix Standalone CLI v$_cliVersion — ASAI (Affinity Smart AI)
@@ -44,6 +47,7 @@ Commands:
   wol <mac>               Send Wake-on-LAN UDP magic packet (RFC 1918 / LAN broadcast only)
   export                  Export multi-subnet JSON + Print-to-PDF HTML5 audit report
   mcp                     Start local read-only JSON-RPC 2.0 MCP stdio server for AI agents
+  web [options]           Start self-hosted LAN Monitor Web UI (default: http://127.0.0.1:8788)
   bridge [flags]          Start the companion HTTP/WS Desktop Bridge daemon on :8787
   --bridge [flags]        Alias for `bridge [flags]`
 
@@ -61,6 +65,11 @@ Command Options:
   export --venue <title>  Set venue/client report title (sanitized, max 120 chars)
          --out <dir>      Output directory for exported .json and .html reports
          --current-only   Export only the current scan instead of all saved subnets
+  web    --bind <ip>      IPv4 bind address (default: 127.0.0.1; pass 0.0.0.0 in Docker)
+         --port <1..65535> HTTP port for Web UI (default: 8788)
+         --interval <sec> Auto-scan interval in seconds (default: 300; 0 disables auto-scan)
+         --with-bridge    Also run encrypted :8787 Companion L2 Bridge with inline QR code
+         --no-auth        Disable password/token sign-in (only behind a trusted private proxy)
 ''';
 
 const Set<String> _standaloneCommands = <String>{
@@ -74,6 +83,7 @@ const Set<String> _standaloneCommands = <String>{
   'wol',
   'export',
   'mcp',
+  'web',
   'help',
   'version',
 };
@@ -111,6 +121,10 @@ class CliParsedArgs {
   final bool currentOnly;
   final String? wolBroadcast;
   final int? wolPort;
+  final String? webBind;
+  final int? webIntervalSeconds;
+  final bool webNoAuth;
+  final bool webWithBridge;
   final String? error;
 
   const CliParsedArgs({
@@ -127,6 +141,10 @@ class CliParsedArgs {
     this.currentOnly = false,
     this.wolBroadcast,
     this.wolPort,
+    this.webBind,
+    this.webIntervalSeconds,
+    this.webNoAuth = false,
+    this.webWithBridge = false,
     this.error,
   });
 
@@ -146,8 +164,10 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
     }
 
     bool sawBridgeToken = false;
+    bool sawBindOnly = false;
     bool sawPort = false;
     bool sawStandaloneCmd = false;
+    bool sawWebCmd = false;
     bool sawHelpOrVersion = false;
     bool sawJson = false;
     for (int i = 0; i < args.length; i++) {
@@ -157,8 +177,12 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
         continue;
       }
       if (a == 'bridge' || a == '--bridge') sawBridgeToken = true;
-      if (_isBridgeOnlyFlag(a)) sawBridgeToken = true;
       final base = _flagBase(a);
+      if (base == '--bind') {
+        sawBindOnly = true;
+      } else if (_isBridgeOnlyFlag(a)) {
+        sawBridgeToken = true;
+      }
       if (base == '--port') sawPort = true;
       if (base == '--json') sawJson = true;
       if (a == '-h' || a == '--help' || a == '-v' || a == '--version') {
@@ -166,10 +190,13 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
       }
       if (!a.startsWith('-') && _standaloneCommands.contains(a.toLowerCase())) {
         sawStandaloneCmd = true;
+        if (a.toLowerCase() == 'web') sawWebCmd = true;
       }
     }
 
-    if (sawBridgeToken || (!sawStandaloneCmd && !sawHelpOrVersion && !sawJson && sawPort)) {
+    if (sawBridgeToken ||
+        (sawBindOnly && !sawWebCmd) ||
+        (!sawStandaloneCmd && !sawHelpOrVersion && !sawJson && sawPort)) {
       final forwarded = <String>[];
       for (int i = 0; i < args.length; i++) {
         final a = args[i];
@@ -194,6 +221,10 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
   bool currentOnly = false;
   String? wolBroadcast;
   int? wolPort;
+  String? webBind;
+  int? webIntervalSeconds;
+  bool webNoAuth = false;
+  bool webWithBridge = false;
 
   String? readFlagValue(int index, String flagName) {
     final raw = args[index];
@@ -228,6 +259,39 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
     }
     if (arg == '--current-only') {
       currentOnly = true;
+      continue;
+    }
+    if (arg == '--no-auth') {
+      webNoAuth = true;
+      continue;
+    }
+    if (arg == '--with-bridge') {
+      webWithBridge = true;
+      continue;
+    }
+    if (arg == '--bind' || arg.startsWith('--bind=')) {
+      final val = readFlagValue(i, '--bind');
+      if (val == null || val.trim().isEmpty) {
+        return CliParsedArgs.error('Error: --bind requires an IPv4 address.', noColor: noColor);
+      }
+      if (!arg.contains('=')) i++;
+      webBind = val.trim();
+      continue;
+    }
+    if (arg == '--interval' || arg.startsWith('--interval=')) {
+      final val = readFlagValue(i, '--interval');
+      if (val == null || val.trim().isEmpty) {
+        return CliParsedArgs.error('Error: --interval requires an integer >= 0 (seconds).', noColor: noColor);
+      }
+      if (!arg.contains('=')) i++;
+      final parsedInterval = int.tryParse(val.trim());
+      if (parsedInterval == null || parsedInterval < 0 || parsedInterval > 86400) {
+        return CliParsedArgs.error(
+          'Error: --interval must be between 0 and 86400 seconds (got "$val").',
+          noColor: noColor,
+        );
+      }
+      webIntervalSeconds = parsedInterval;
       continue;
     }
     if (arg == '--config-dir' || arg.startsWith('--config-dir=')) {
@@ -318,9 +382,21 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
       noColor: noColor,
     );
   }
-  if ((wolBroadcast != null || wolPort != null) && command != 'wol') {
+  if (wolBroadcast != null && command != 'wol') {
     return CliParsedArgs.error(
-      'Error: --broadcast and UDP --port are only supported with `wol` (use `--bridge --port <port>` for L2 Bridge).',
+      'Error: --broadcast is only supported with `wol`.',
+      noColor: noColor,
+    );
+  }
+  if (wolPort != null && command != 'wol' && command != 'web') {
+    return CliParsedArgs.error(
+      'Error: --port is only supported with `wol`, `web`, or `bridge` (`--bridge --port <port>`).',
+      noColor: noColor,
+    );
+  }
+  if ((webBind != null || webIntervalSeconds != null || webNoAuth || webWithBridge) && command != 'web') {
+    return CliParsedArgs.error(
+      'Error: --bind, --interval, --no-auth, and --with-bridge are only supported with `web`.',
       noColor: noColor,
     );
   }
@@ -346,6 +422,10 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
     currentOnly: currentOnly,
     wolBroadcast: wolBroadcast,
     wolPort: wolPort,
+    webBind: webBind,
+    webIntervalSeconds: webIntervalSeconds,
+    webNoAuth: webNoAuth,
+    webWithBridge: webWithBridge,
   );
 }
 
@@ -357,6 +437,7 @@ bool _valueTakingFlag(String arg) {
     '--broadcast',
     '--port',
     '--bind',
+    '--interval',
     '--udp-port',
   };
   return valueFlags.contains(arg);
@@ -793,6 +874,15 @@ Future<int> runStandaloneCli(
       useAnsi: useAnsi,
     );
   }
+  if (parsed.command == 'web') {
+    return _runWebCommand(
+      parsed,
+      outSink: outSink,
+      errSink: errSink,
+      useAnsi: useAnsi,
+      environment: environment ?? Platform.environment,
+    );
+  }
 
   if (!parsed.json) {
     outSink.writeln();
@@ -1131,6 +1221,162 @@ Future<int> _runWolCommand(
       'to ${sentTargets.join(', ')} on UDP/$port.',
     );
   }
+  return 0;
+}
+
+Future<int> _runWebCommand(
+  CliParsedArgs parsed, {
+  required StringSink outSink,
+  required StringSink errSink,
+  required bool useAnsi,
+  required Map<String, String> environment,
+}) async {
+  final bindRaw = (parsed.webBind ?? '127.0.0.1').trim();
+  if (!isAllowedWebBindAddress(bindRaw)) {
+    errSink.writeln(
+      'Error: --bind "$bindRaw" must be 127.0.0.1, 0.0.0.0, or a private RFC 1918 LAN IPv4 address.',
+    );
+    return 2;
+  }
+  final bindAddress = InternetAddress.tryParse(bindRaw);
+  if (bindAddress == null) {
+    errSink.writeln('Error: Invalid --bind IP address "$bindRaw".');
+    return 2;
+  }
+
+  final port = parsed.wolPort ?? 8788;
+  final intervalSec = parsed.webIntervalSeconds ?? 300;
+  final configDir = resolveConfigDir(override: parsed.configDir);
+  if (!await configDir.exists()) {
+    await configDir.create(recursive: true);
+  }
+
+  final envPass = (environment['LANKINETIX_WEB_PASS'] ?? '').trim();
+  if (envPass.isNotEmpty && envPass.length < 8) {
+    errSink.writeln('Warning: LANKINETIX_WEB_PASS is shorter than 8 characters; use 12+ characters on shared LANs.');
+  }
+
+  final oui = await OuiVendorLookup.loadDefault();
+  final backend = DefaultCliMcpBackend(
+    configDirOverride: parsed.configDir,
+    oui: oui,
+  );
+
+  BridgeServer? bridgeServer;
+  WebBridgePairingInfo? bridgePairing;
+  if (parsed.webWithBridge) {
+    final lanIf = await detectLanInterface();
+    final advertisedIp = (lanIf?.ip.isNotEmpty ?? false) ? lanIf!.ip : '127.0.0.1';
+    try {
+      final token = await loadOrCreateToken(configDir);
+      final cert = await loadOrCreateCertificate(configDir, sanIp: advertisedIp);
+      if (cert == null) {
+        errSink.writeln('Warning: openssl unavailable; skipping optional :8787 Companion L2 Bridge.');
+      } else {
+        final bridgeConfig = BridgeConfig(
+          token: token,
+          configDir: configDir,
+          bindAddress: bindAddress,
+          httpPort: BridgeProtocol.defaultHttpPort,
+          advertisedIp: advertisedIp,
+          certificate: cert,
+          vendorLookup: oui.lookup,
+        );
+        bridgeServer = BridgeServer(config: bridgeConfig);
+        await bridgeServer.start();
+        final pairing = BridgePairingInfo(
+          ip: advertisedIp,
+          port: bridgeServer.httpPort,
+          token: token,
+          certSha256: bridgeConfig.certPin,
+          hostname: bridgeConfig.hostname,
+        );
+        final fpShort = bridgeConfig.certPin.length >= 16
+            ? '${bridgeConfig.certPin.substring(0, 16)}…'
+            : bridgeConfig.certPin;
+        bridgePairing = WebBridgePairingInfo(
+          endpoint: 'https://$advertisedIp:${bridgeServer.httpPort}',
+          pairingUri: pairing.toUri(),
+          certFingerprintShort: fpShort,
+        );
+      }
+    } catch (e) {
+      errSink.writeln('Warning: Companion L2 Bridge failed to start ($e); continuing with Web UI only.');
+      await bridgeServer?.stop();
+      bridgeServer = null;
+      bridgePairing = null;
+    }
+  }
+
+  final webServer = LanKinetixWebDashboardServer(
+    config: WebDashboardConfig(
+      bindAddress: bindAddress,
+      port: port,
+      configDir: configDir,
+      scanInterval: Duration(seconds: intervalSec),
+      passwordSecret: envPass.isNotEmpty ? envPass : null,
+      requireAuth: !parsed.webNoAuth,
+      bridgePairing: bridgePairing,
+    ),
+    backend: backend,
+  );
+
+  try {
+    await webServer.start();
+  } catch (e) {
+    await bridgeServer?.stop();
+    errSink.writeln('Error: Failed to start LanKinetix Web UI on $bindRaw:$port ($e).');
+    return 1;
+  }
+
+  for (final line in renderBrandBanner(
+    version: _cliVersion,
+    protocolId: 'Self-Hosted Web UI',
+    ansi: useAnsi,
+  )) {
+    outSink.writeln(line);
+  }
+  final displayHost = bindRaw == '0.0.0.0' ? '127.0.0.1' : bindRaw;
+  outSink.writeln();
+  outSink.writeln('  Web UI URL:      http://$displayHost:${webServer.port}/ (bound to $bindRaw:${webServer.port})');
+  outSink.writeln('  Safe-Mode:       PERMANENTLY LOCKED (TCP 8080, 8081, 9100-9102 quarantined)');
+  outSink.writeln('  Auto-Scan:       ${intervalSec > 0 ? 'Every ${intervalSec}s' : 'Manual only'}');
+  if (bridgePairing != null) {
+    outSink.writeln('  Companion QR:    Enabled (${bridgePairing.endpoint} — open "Pair Phone QR" in Web UI)');
+  }
+  if (parsed.webNoAuth) {
+    outSink.writeln('  Auth:            DISABLED (--no-auth; ensure this port is only reachable on a trusted private LAN)');
+  } else if (webServer.generatedStartupToken != null) {
+    outSink.writeln('  Startup Token:   ${webServer.generatedStartupToken}');
+    outSink.writeln('                   (Sign in once to set a permanent password in-app, or set LANKINETIX_WEB_PASS)');
+  } else if (webServer.hasPersistedPassword) {
+    outSink.writeln('  Auth:            Enabled via saved local password (web_auth.json, mode 0600)');
+  } else {
+    outSink.writeln('  Auth:            Enabled via LANKINETIX_WEB_PASS');
+  }
+  outSink.writeln('  Press Ctrl+C to stop.');
+
+  final done = Completer<void>();
+  StreamSubscription<ProcessSignal>? sigIntSub;
+  StreamSubscription<ProcessSignal>? sigTermSub;
+  void triggerStop(ProcessSignal _) {
+    if (!done.isCompleted) done.complete();
+  }
+  try {
+    sigIntSub = ProcessSignal.sigint.watch().listen(triggerStop);
+  } catch (_) {}
+  if (!Platform.isWindows) {
+    try {
+      sigTermSub = ProcessSignal.sigterm.watch().listen(triggerStop);
+    } catch (_) {}
+  }
+
+  await done.future;
+  await sigIntSub?.cancel();
+  await sigTermSub?.cancel();
+  await webServer.stop();
+  await bridgeServer?.stop();
+  outSink.writeln('\n[LanKinetix Web] Stopped cleanly.');
   return 0;
 }
 

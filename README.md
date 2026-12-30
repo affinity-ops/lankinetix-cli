@@ -1,18 +1,18 @@
 [![LanKinetix — Local-First Network Intelligence, Hardware Safe-Mode & Zero Cloud Tracking](https://lankinetix.com/assets/screenshots/feature_graphic_1024x500.png)](https://lankinetix.com)
 
-# LanKinetix CLI, L2 Desktop Bridge & Local MCP Server
+# LanKinetix CLI, Self-Hosted Docker Web UI, L2 Bridge & Local MCP Server
 
 [![LanKinetix MCP Server on Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli/badges/score.svg)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Listed on mcpservers.org](https://mcpservers.org/badge.svg)](https://mcpservers.org/servers/affinity-ops/lankinetix-cli)
-[![Version](https://img.shields.io/badge/CLI-v3.2.9-065F46?style=flat-square&labelColor=0F172A)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.2.9)
+[![Version](https://img.shields.io/badge/CLI-v3.3.0-065F46?style=flat-square&labelColor=0F172A)](https://github.com/affinity-ops/lankinetix-cli/releases/tag/v3.3.0)
 [![MCP TDQS](https://img.shields.io/badge/MCP%20TDQS-Grade%20A-065F46?style=flat-square&labelColor=0F172A)](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli)
 [![Read-Only MCP](https://img.shields.io/badge/MCP%20Tools-7%20Read--Only-075985?style=flat-square&labelColor=0F172A)](#local-read-only-mcp-server-lankinetix-mcp)
 [![Hardware Safe-Mode](https://img.shields.io/badge/Safe--Mode-EPOS%20%26%20Printers%20Protected-92400E?style=flat-square&labelColor=0F172A)](#why-lankinetix-cli)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-1E293B?style=flat-square&labelColor=0F172A)](LICENSE)
 
-**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.2.9`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
+**Local-first, zero-cloud LAN & Wi-Fi forensics CLI (`v3.3.0`), Self-Hosted Docker Web UI (`lankinetix web`), Companion L2 Bridge (`:8787`), and strictly read-only Model Context Protocol (MCP) server — with permanent Hardware Safe-Mode for EPOS card terminals and thermal receipt printers.**
 
-[Download 5-OS Binaries (v3.2.9)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Get Android App on Google Play ↗](https://play.google.com/store/apps/details?id=com.asai.lankinetix&listing=homelab) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [Free OUI & Subnet Tools](https://lankinetix.com/oui-lookup.html) • [Live Sample Handover PDF](https://lankinetix.com/sample-audit-report.html)
+[Self-Hosted Docker Web UI](https://lankinetix.com/docker-web-ui.html) • [Download 5-OS Binaries (v3.3.0)](https://github.com/affinity-ops/lankinetix-cli/releases) • [Get Android App on Google Play ↗](https://play.google.com/store/apps/details?id=com.asai.lankinetix&listing=homelab) • [Homebrew Install](#install-in-one-command-homebrew--macos--linux) • [MCP Setup](#local-read-only-mcp-server-lankinetix-mcp) • [Free OUI & Subnet Tools](https://lankinetix.com/oui-lookup.html)
 
 > **Zero cloud accounts. Zero developer telemetry. Zero subscriptions for solo users.**  
 > Audited & indexed on [Glama](https://glama.ai/mcp/servers/affinity-ops/lankinetix-cli) (Glama Grade A • AAB) — 100% local `stdio`, strictly read-only, zero cloud relays, Hardware Safe-Mode enforced.  
@@ -46,15 +46,51 @@ lankinetix --bridge
 
 ## Pre-Compiled Native Binaries (Windows, Raspberry Pi & Direct Downloads)
 
-Or download ready-to-run `v3.2.9` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
+Or download ready-to-run `v3.3.0` executables (bundled with `assets/oui_vendors.bin.gz`, `assets/tcp_services.bin.gz`, and `SHA256SUMS.txt`) from **[GitHub Releases](https://github.com/affinity-ops/lankinetix-cli/releases)** or **[lankinetix.com/downloads.html](https://lankinetix.com/downloads.html#cli-bridge)**:
 
 | Platform | Archive |
 | :--- | :--- |
-| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.2.9-macos-arm64.zip` |
-| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.2.9-macos-x86_64.zip` |
-| **Windows (`x64`)** | `lankinetix-cli-v3.2.9-windows-x64.zip` |
-| **Linux (`x64`)** | `lankinetix-cli-v3.2.9-linux-x64.zip` |
-| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.2.9-linux-arm64.zip` |
+| **macOS Apple Silicon (`arm64`)** | `lankinetix-cli-v3.3.0-macos-arm64.zip` |
+| **macOS Intel (`x86_64`)** | `lankinetix-cli-v3.3.0-macos-x86_64.zip` |
+| **Windows (`x64`)** | `lankinetix-cli-v3.3.0-windows-x64.zip` |
+| **Linux (`x64`)** | `lankinetix-cli-v3.3.0-linux-x64.zip` |
+| **Linux ARM64 / Raspberry Pi** | `lankinetix-cli-v3.3.0-linux-arm64.zip` |
+
+## Self-Hosted Docker Web UI (`ghcr.io/affinity-ops/lankinetix-cli`, `amd64` + `arm64`)
+
+Run LanKinetix as a hardened, read-only self-hosted LAN monitor on Proxmox, Synology, Unraid, or Raspberry Pi (full guide at [lankinetix.com/docker-web-ui.html](https://lankinetix.com/docker-web-ui.html)):
+
+```yaml
+services:
+  lankinetix:
+    image: ghcr.io/affinity-ops/lankinetix-cli:latest
+    container_name: lankinetix
+    network_mode: host
+    restart: unless-stopped
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:noexec,nosuid,size=16m
+    command:
+      - web
+      - --bind
+      - 0.0.0.0
+      - --port
+      - "8788"
+      - --interval
+      - "300"
+      - --with-bridge
+    volumes:
+      - lankinetix_data:/home/lankinetix/.config/lankinetix
+
+volumes:
+  lankinetix_data:
+```
+
+Sign in once with the random 24-character startup token printed in `docker logs lankinetix` and click **Set Password** in-app (stores a salted PBKDF2-HMAC-SHA256 hash in `web_auth.json` mode `0600`), or pass `LANKINETIX_WEB_PASS` in Compose.
 
 Or run the read-only MCP server via Docker (`ghcr.io/affinity-ops/lankinetix-cli:latest`, using `--network host` on Linux for live host ARP visibility):
 
