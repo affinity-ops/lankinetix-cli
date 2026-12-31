@@ -560,5 +560,60 @@ void main() {
       await srv2.stop();
       await dir.delete(recursive: true);
     });
+
+    test('optional siteName defaults to empty and sanitizes user-supplied runtime labels', () async {
+      final dir = await Directory.systemTemp.createTemp('lk_web_site_name_');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+
+      expect(sanitizeWebSiteName(null), isEmpty);
+      expect(sanitizeWebSiteName('   '), isEmpty);
+      expect(
+        sanitizeWebSiteName('  Main <script>Office\n\tVLAN 10  '),
+        equals('Main script Office VLAN 10'),
+      );
+      expect(sanitizeWebSiteName('A' * 80).length, equals(48));
+
+      final parsedOk = parseCliArgs(const <String>['web', '--site-name', 'Main Office — LAN']);
+      expect(parsedOk.error, isNull);
+      expect(parsedOk.webSiteName, equals('Main Office — LAN'));
+
+      final parsedBad = parseCliArgs(const <String>['scan', '--site-name', 'Office']);
+      expect(parsedBad.error, contains('--site-name'));
+
+      final srv = LanKinetixWebDashboardServer(
+        config: WebDashboardConfig(
+          bindAddress: InternetAddress.loopbackIPv4,
+          port: 0,
+          configDir: dir,
+          scanInterval: Duration.zero,
+          requireAuth: false,
+          runInitialScan: false,
+          siteName: 'North Wing — VLAN 20',
+        ),
+        backend: backend,
+      );
+      await srv.start();
+      final client = HttpClient();
+      addTearDown(() async {
+        await srv.stop();
+        client.close(force: true);
+      });
+
+      final base = Uri.parse('http://127.0.0.1:${srv.port}');
+      final authResp = await _sendReq(client, 'GET', base.resolve('/api/web/auth'));
+      expect(authResp.status, equals(200));
+      expect(authResp.json['siteName'], equals('North Wing — VLAN 20'));
+
+      final stateResp = await _sendReq(
+        client,
+        'GET',
+        base.resolve('/api/web/state'),
+        cookies: authResp.cookies,
+      );
+      expect(stateResp.status, equals(200));
+      expect(stateResp.json['siteName'], equals('North Wing — VLAN 20'));
+    });
   });
 }

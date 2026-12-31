@@ -17,8 +17,8 @@ const String webDashboardHtml = '''<!DOCTYPE html>
   <meta name="referrer" content="no-referrer">
   <title>LanKinetix — Self-Hosted LAN Monitor</title>
   <link rel="icon" type="image/png" href="/logo.png">
-  <link rel="stylesheet" href="/app.css?v=335">
-  <script defer src="/app.js?v=335"></script>
+  <link rel="stylesheet" href="/app.css?v=336">
+  <script defer src="/app.js?v=336"></script>
 </head>
 <body>
   <div id="auth-gate" class="auth-gate" hidden>
@@ -26,7 +26,10 @@ const String webDashboardHtml = '''<!DOCTYPE html>
       <div class="brand-lockup">
         <img src="/logo.png" alt="LanKinetix" class="brand-logo" width="44" height="44">
         <div class="brand-text">
-          <span class="brand-name">LanKinetix</span>
+          <div class="brand-title-row">
+            <span class="brand-name">LanKinetix</span>
+            <span id="auth-site-badge" class="site-badge" hidden></span>
+          </div>
           <span class="brand-sub">Docker Web UI <span class="brand-sep" aria-hidden="true">·</span> <span class="brand-safe"><span class="safe-dot" aria-hidden="true"></span>Hardware Safe-Mode Locked</span></span>
         </div>
       </div>
@@ -50,7 +53,10 @@ const String webDashboardHtml = '''<!DOCTYPE html>
         <div class="brand-lockup">
           <img src="/logo.png" alt="LanKinetix" class="brand-logo" width="46" height="46">
           <div class="brand-text">
-            <span class="brand-name">LanKinetix</span>
+            <div class="brand-title-row">
+              <span class="brand-name">LanKinetix</span>
+              <span id="site-badge" class="site-badge" hidden></span>
+            </div>
             <span class="brand-sub">Docker Web UI <span class="brand-sep" aria-hidden="true">·</span> <span id="safe-mode-pill" class="brand-safe"><span class="safe-dot" aria-hidden="true"></span>Hardware Safe-Mode Locked</span></span>
           </div>
         </div>
@@ -283,6 +289,7 @@ const String webDashboardHtml = '''<!DOCTYPE html>
               <li><code>LANKINETIX_WEB_PASS</code> — Set a strong persistent sign-in password (12+ chars recommended). When omitted, a fresh random startup token is printed to container logs on each boot.</li>
               <li><code>--bind 0.0.0.0 --port 8788</code> — Bind port inside Docker (defaults to <code>127.0.0.1:8788</code> when run directly on macOS/Linux/Windows).</li>
               <li><code>--interval 300</code> — Background auto-sweep interval in seconds (default 5 min; set <code>0</code> for manual scans only). Changes are saved to <code>web_events.jsonl</code> on your mounted volume.</li>
+              <li><code>--site-name "Label"</code> (or <code>LANKINETIX_SITE_NAME</code>) — Optional runtime label (max 48 chars) shown in the browser tab title, header pill, and JSON snapshot when running multiple containers across sites or VLANs.</li>
               <li><code>--with-bridge</code> — Also runs the encrypted <code>:8787</code> Companion L2 Bridge and unlocks the <strong>Pair Phone QR</strong> button so your Android/iOS app gets full hardware MACs.</li>
               <li><code>--no-auth</code> — Disables built-in login only if you already sit behind a private Tailscale/Authelia/Caddy auth proxy.</li>
             </ul>
@@ -531,12 +538,30 @@ a:hover { text-decoration: underline; }
   flex-direction: column;
   gap: 0.12rem;
 }
+.brand-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.55rem;
+}
 .brand-name {
   font-weight: 800;
   font-size: 1.5rem;
   line-height: 1.08;
   letter-spacing: -0.025em;
   color: #FFFFFF;
+}
+.site-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.16rem 0.58rem;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #BAE6FD;
+  background: rgba(14, 165, 233, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.36);
 }
 .brand-sub {
   display: flex;
@@ -1740,8 +1765,28 @@ const String webDashboardJs = '''
     }
   }
 
+  function applySiteName(rawName) {
+    const clean = typeof rawName === 'string' ? rawName.trim() : '';
+    state.siteName = clean;
+    const shown = clean ? (state.maskIds ? 'Private Site' : clean) : '';
+    const appBadge = el('site-badge');
+    const authBadge = el('auth-site-badge');
+    if (appBadge) {
+      appBadge.textContent = shown;
+      appBadge.hidden = !shown;
+    }
+    if (authBadge) {
+      authBadge.textContent = clean;
+      authBadge.hidden = !clean;
+    }
+    document.title = shown
+      ? (shown + ' — LanKinetix LAN Monitor')
+      : 'LanKinetix — Self-Hosted LAN Monitor';
+  }
+
   function renderState(data) {
     state.data = data;
+    applySiteName(data.siteName || state.siteName || '');
     el('meta-subnet').textContent = state.maskIds ? 'Private /24 (Masked)' : (data.subnetCidr || '—');
     el('meta-gateway').textContent = maskIp(data.gatewayIp);
     el('meta-scanned').textContent = data.scannedAt ? formatTime(data.scannedAt) : 'Scanning…';
@@ -1833,6 +1878,7 @@ const String webDashboardJs = '''
     }
     state.authRequired = Boolean(res.body.authRequired);
     state.csrfToken = String(res.body.csrfToken || '');
+    applySiteName(res.body.siteName || '');
     if (res.body.authenticated) {
       showAppShell();
     } else {

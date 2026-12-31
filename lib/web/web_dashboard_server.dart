@@ -78,6 +78,7 @@ class WebDashboardConfig {
   final String? passwordSecret;
   final bool requireAuth;
   final bool runInitialScan;
+  final String siteName;
   final WebBridgePairingInfo? bridgePairing;
   final DateTime Function()? clock;
   final int maxApiRequestsPerMinute;
@@ -92,12 +93,14 @@ class WebDashboardConfig {
     this.passwordSecret,
     this.requireAuth = true,
     this.runInitialScan = true,
+    String siteName = '',
     this.bridgePairing,
     this.clock,
     this.maxApiRequestsPerMinute = 120,
     this.maxLoginAttemptsPerMinute = 10,
     this.maxEvents = 250,
-  }) : bindAddress = bindAddress ?? InternetAddress.loopbackIPv4;
+  })  : bindAddress = bindAddress ?? InternetAddress.loopbackIPv4,
+        siteName = sanitizeWebSiteName(siteName);
 }
 
 class _WebSession {
@@ -773,6 +776,7 @@ class LanKinetixWebDashboardServer {
     return <String, dynamic>{
       'ok': true,
       'readOnly': true,
+      'siteName': config.siteName,
       'subnetCidr': _subnetCidr,
       'gatewayIp': _gatewayIp,
       'gatewayMac': _gatewayMac,
@@ -904,6 +908,7 @@ class LanKinetixWebDashboardServer {
             'authRequired': false,
             'authenticated': true,
             'csrfToken': session.csrfToken,
+            'siteName': config.siteName,
           });
           return;
         }
@@ -915,6 +920,7 @@ class LanKinetixWebDashboardServer {
             'authRequired': true,
             'authenticated': true,
             'csrfToken': session.csrfToken,
+            'siteName': config.siteName,
           });
           return;
         }
@@ -929,6 +935,7 @@ class LanKinetixWebDashboardServer {
           'authRequired': true,
           'authenticated': false,
           'csrfToken': preCsrf,
+          'siteName': config.siteName,
         });
         return;
       }
@@ -1211,6 +1218,18 @@ class LanKinetixWebDashboardServer {
       } catch (_) {}
     }
   }
+}
+
+/// Sanitizes an optional user-supplied site label (`--site-name` / `LANKINETIX_SITE_NAME`).
+/// Strips control characters, collapses whitespace, and caps length at 48 characters.
+String sanitizeWebSiteName(String? raw) {
+  if (raw == null) return '';
+  final cleaned = raw
+      .replaceAll(RegExp(r'[\x00-\x1F\x7F<>]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (cleaned.length <= 48) return cleaned;
+  return cleaned.substring(0, 48).trim();
 }
 
 /// Validates that a `--bind` address is either loopback, `0.0.0.0`, or an RFC 1918 / link-local IPv4.

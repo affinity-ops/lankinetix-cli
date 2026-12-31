@@ -68,6 +68,7 @@ Command Options:
   web    --bind <ip>      IPv4 bind address (default: 127.0.0.1; pass 0.0.0.0 in Docker)
          --port <1..65535> HTTP port for Web UI (default: 8788)
          --interval <sec> Auto-scan interval in seconds (default: 300; 0 disables auto-scan)
+         --site-name <txt> Optional site label for tab title & header (or LANKINETIX_SITE_NAME)
          --with-bridge    Also run encrypted :8787 Companion L2 Bridge with inline QR code
          --no-auth        Disable password/token sign-in (only behind a trusted private proxy)
 ''';
@@ -123,6 +124,7 @@ class CliParsedArgs {
   final int? wolPort;
   final String? webBind;
   final int? webIntervalSeconds;
+  final String? webSiteName;
   final bool webNoAuth;
   final bool webWithBridge;
   final String? error;
@@ -143,6 +145,7 @@ class CliParsedArgs {
     this.wolPort,
     this.webBind,
     this.webIntervalSeconds,
+    this.webSiteName,
     this.webNoAuth = false,
     this.webWithBridge = false,
     this.error,
@@ -223,6 +226,7 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
   int? wolPort;
   String? webBind;
   int? webIntervalSeconds;
+  String? webSiteName;
   bool webNoAuth = false;
   bool webWithBridge = false;
 
@@ -276,6 +280,15 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
       }
       if (!arg.contains('=')) i++;
       webBind = val.trim();
+      continue;
+    }
+    if (arg == '--site-name' || arg.startsWith('--site-name=')) {
+      final val = readFlagValue(i, '--site-name');
+      if (val == null || val.trim().isEmpty) {
+        return CliParsedArgs.error('Error: --site-name requires a non-empty label.', noColor: noColor);
+      }
+      if (!arg.contains('=')) i++;
+      webSiteName = val.trim();
       continue;
     }
     if (arg == '--interval' || arg.startsWith('--interval=')) {
@@ -394,9 +407,9 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
       noColor: noColor,
     );
   }
-  if ((webBind != null || webIntervalSeconds != null || webNoAuth || webWithBridge) && command != 'web') {
+  if ((webBind != null || webIntervalSeconds != null || webSiteName != null || webNoAuth || webWithBridge) && command != 'web') {
     return CliParsedArgs.error(
-      'Error: --bind, --interval, --no-auth, and --with-bridge are only supported with `web`.',
+      'Error: --bind, --interval, --site-name, --no-auth, and --with-bridge are only supported with `web`.',
       noColor: noColor,
     );
   }
@@ -424,6 +437,7 @@ CliParsedArgs parseCliArgs(List<String> args, {Map<String, String>? env}) {
     wolPort: wolPort,
     webBind: webBind,
     webIntervalSeconds: webIntervalSeconds,
+    webSiteName: webSiteName,
     webNoAuth: webNoAuth,
     webWithBridge: webWithBridge,
   );
@@ -438,6 +452,7 @@ bool _valueTakingFlag(String arg) {
     '--port',
     '--bind',
     '--interval',
+    '--site-name',
     '--udp-port',
   };
   return valueFlags.contains(arg);
@@ -1255,6 +1270,11 @@ Future<int> _runWebCommand(
   if (envPass.isNotEmpty && envPass.length < 8) {
     errSink.writeln('Warning: LANKINETIX_WEB_PASS is shorter than 8 characters; use 12+ characters on shared LANs.');
   }
+  final effectiveSiteName = sanitizeWebSiteName(
+    (parsed.webSiteName ?? '').trim().isNotEmpty
+        ? parsed.webSiteName
+        : environment['LANKINETIX_SITE_NAME'],
+  );
 
   final oui = await OuiVendorLookup.loadDefault();
   final backend = DefaultCliMcpBackend(
@@ -1316,6 +1336,7 @@ Future<int> _runWebCommand(
       scanInterval: Duration(seconds: intervalSec),
       passwordSecret: envPass.isNotEmpty ? envPass : null,
       requireAuth: !parsed.webNoAuth,
+      siteName: effectiveSiteName,
       bridgePairing: bridgePairing,
     ),
     backend: backend,
@@ -1339,6 +1360,9 @@ Future<int> _runWebCommand(
   final displayHost = bindRaw == '0.0.0.0' ? '127.0.0.1' : bindRaw;
   outSink.writeln();
   outSink.writeln('  Web UI URL:      http://$displayHost:${webServer.port}/ (bound to $bindRaw:${webServer.port})');
+  if (effectiveSiteName.isNotEmpty) {
+    outSink.writeln('  Site Label:      $effectiveSiteName');
+  }
   outSink.writeln('  Safe-Mode:       PERMANENTLY LOCKED (TCP 8080, 8081, 9100-9102 quarantined)');
   outSink.writeln('  Auto-Scan:       ${intervalSec > 0 ? 'Every ${intervalSec}s' : 'Manual only'}');
   if (bridgePairing != null) {
